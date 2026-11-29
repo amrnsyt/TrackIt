@@ -34,8 +34,8 @@ class WidgetConfigActivity : ComponentActivity() {
         val p = getSharedPreferences("trackit_widget", Context.MODE_PRIVATE)
         setContent {
             TrackItTheme(Store.theme.value) {
-                ConfigScreen(p.getInt("bg$id", 0xFFFFC53D.toInt()), p.getInt("al$id", 100)) { bg, al ->
-                    p.edit().putInt("bg$id", bg).putInt("al$id", al).apply()
+                ConfigScreen(p.getInt("bg$id", 0xFFFFC53D.toInt()), p.getInt("al$id", 100), p.getBoolean("tg$id", false)) { bg, al, tg ->
+                    p.edit().putInt("bg$id", bg).putInt("al$id", al).putBoolean("tg$id", tg).putBoolean("hd$id", false).apply()
                     BalanceWidget.refresh(this)
                     setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
                     finish()
@@ -49,9 +49,10 @@ private val swatches = listOf(0xFFFFC53D, 0xFFF0EEEA, 0xFFFFFFFF, 0xFFF6D5CC, 0x
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ConfigScreen(initialBg: Int, initialAlpha: Int, onSave: (Int, Int) -> Unit) {
+fun ConfigScreen(initialBg: Int, initialAlpha: Int, initialToggle: Boolean, onSave: (Int, Int, Boolean) -> Unit) {
     var bg by remember { mutableIntStateOf(initialBg) }
     var al by remember { mutableFloatStateOf(initialAlpha / 100f) }
+    var tg by remember { mutableStateOf(initialToggle) }
     val ink = Color(BalanceWidget.inkFor(bg))
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { pad ->
         Column(Modifier.padding(pad).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -76,8 +77,15 @@ fun ConfigScreen(initialBg: Int, initialAlpha: Int, onSave: (Int, Int) -> Unit) 
             Text("Transparency", style = MaterialTheme.typography.titleMedium)
             Slider(value = al, onValueChange = { al = it }, valueRange = 0.1f..1f)
             Text("Opacity ${(al * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Tap to hide or show", style = MaterialTheme.typography.titleMedium)
+                    Text("Tap the widget to make it invisible, tap again to bring it back. Use the small open icon in the corner to open the app.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(tg, { tg = it })
+            }
             Spacer(Modifier.weight(1f))
-            PrimaryButton("Save") { onSave(bg, (al * 100).toInt()) }
+            PrimaryButton("Save") { onSave(bg, (al * 100).toInt(), tg) }
         }
     }
 }

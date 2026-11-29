@@ -48,4 +48,13 @@
         android:contentDescription="Widget style"
         android:padding="6dp"
         android:src="@android:drawable/ic_menu_preferences" />
+    <ImageView
+        android:id="@+id/w_open"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_gravity="top|end"
+        android:layout_marginEnd="28dp"
+        android:contentDescription="Open Track It"
+        android:padding="6dp"
+        android:src="@android:drawable/ic_menu_view" />
 </FrameLayout>

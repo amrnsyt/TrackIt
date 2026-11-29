@@ -21,6 +21,20 @@ class BalanceWidget : AppWidgetProvider() {
         ids.forEach { push(c, m, it) }
     }
 
+    override fun onReceive(c: Context, i: Intent) {
+        if (i.action == ACTION_TOGGLE) {
+            val id = i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+            if (id != -1) {
+                val p = c.getSharedPreferences("trackit_widget", Context.MODE_PRIVATE)
+                p.edit().putBoolean("hd$id", !p.getBoolean("hd$id", false)).apply()
+                Store.init(c)
+                push(c, AppWidgetManager.getInstance(c), id)
+            }
+            return
+        }
+        super.onReceive(c, i)
+    }
+
     override fun onAppWidgetOptionsChanged(c: Context, m: AppWidgetManager, id: Int, newOptions: Bundle) {
         Store.init(c)
         push(c, m, id)
@@ -28,11 +42,12 @@ class BalanceWidget : AppWidgetProvider() {
 
     override fun onDeleted(c: Context, ids: IntArray) {
         val e = c.getSharedPreferences("trackit_widget", Context.MODE_PRIVATE).edit()
-        ids.forEach { e.remove("bg$it").remove("al$it") }
+        ids.forEach { e.remove("bg$it").remove("al$it").remove("tg$it").remove("hd$it") }
         e.apply()
     }
 
     companion object {
+        const val ACTION_TOGGLE = "com.trackit.WIDGET_TOGGLE"
         fun inkFor(bg: Int): Int = if (ColorUtils.calculateLuminance(bg) < 0.45) 0xFFF2EBDD.toInt() else 0xFF2A1F00.toInt()
 
         private fun push(c: Context, m: AppWidgetManager, id: Int) {
@@ -50,8 +65,11 @@ class BalanceWidget : AppWidgetProvider() {
             val bg = p.getInt("bg$id", 0xFFFFC53D.toInt())
             val al = p.getInt("al$id", 100)
             val ink = inkFor(bg)
+            val tg = p.getBoolean("tg$id", false)
+            val hidden = tg && p.getBoolean("hd$id", false)
+            val inkC = if (hidden) 0 else ink
             v.setInt(R.id.w_bg, "setColorFilter", bg)
-            v.setInt(R.id.w_bg, "setImageAlpha", al * 255 / 100)
+            v.setInt(R.id.w_bg, "setImageAlpha", if (hidden) 0 else al * 255 / 100)
             val cyc = Store.cycle.value
             val hide = Store.hideBal.value
             val now = System.currentTimeMillis()
@@ -74,23 +92,29 @@ class BalanceWidget : AppWidgetProvider() {
             }
             val size = if (big) 38f else if (small) (w / 5f).coerceIn(16f, 26f) else (w / 7f).coerceIn(24f, 36f)
             v.setTextViewText(R.id.w_amount, amount)
-            v.setTextColor(R.id.w_amount, ink)
+            v.setTextColor(R.id.w_amount, inkC)
             v.setTextViewTextSize(R.id.w_amount, TypedValue.COMPLEX_UNIT_SP, size)
-            v.setTextColor(R.id.w_title, ink)
+            v.setTextColor(R.id.w_title, inkC)
             if (!small) {
                 v.setTextViewText(R.id.w_sub, sub)
-                v.setTextColor(R.id.w_sub, ink)
+                v.setTextColor(R.id.w_sub, inkC)
                 v.setInt(R.id.w_cfg, "setColorFilter", ink)
+                v.setInt(R.id.w_open, "setColorFilter", ink)
+                v.setViewVisibility(R.id.w_cfg, if (hidden) View.INVISIBLE else View.VISIBLE)
+                v.setViewVisibility(R.id.w_open, if (hidden) View.INVISIBLE else View.VISIBLE)
+                v.setOnClickPendingIntent(R.id.w_open, PendingIntent.getActivity(c, 4004, Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 v.setOnClickPendingIntent(R.id.w_cfg, PendingIntent.getActivity(c, 5000 + id,
                     Intent(c, WidgetConfigActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             }
             if (big) {
                 listOf(R.id.w_l1 to l1, R.id.w_l2 to l2, R.id.w_l3 to l3).forEach { (rid, t) ->
-                    v.setTextViewText(rid, t); v.setTextColor(rid, ink)
+                    v.setTextViewText(rid, t); v.setTextColor(rid, inkC)
                     v.setViewVisibility(rid, if (t.isBlank()) View.GONE else View.VISIBLE)
                 }
             }
-            v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 4004, Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            v.setOnClickPendingIntent(R.id.w_root, if (tg) PendingIntent.getBroadcast(c, 6000 + id,
+                Intent(c, BalanceWidget::class.java).setAction(ACTION_TOGGLE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                else PendingIntent.getActivity(c, 4004, Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             return v
         }
 
