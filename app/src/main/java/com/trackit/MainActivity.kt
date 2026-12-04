@@ -40,6 +40,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.pager.PagerDefaults
@@ -142,7 +145,7 @@ fun NavItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> 
     val pill by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f) else Color.Transparent, label = "np")
     Column(Modifier.clip(MaterialTheme.shapes.medium).bounceClick(onClick).padding(horizontal = 8.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.clip(CircleShape).background(pill).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(icon, null, tint = col) }
-        Text(label, style = MaterialTheme.typography.labelSmall, color = col, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        Text(tr(label), style = MaterialTheme.typography.labelSmall, color = col, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
 
@@ -166,13 +169,16 @@ fun App() {
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
     val pager = rememberPagerState { 5 }
-    var enabled by remember { mutableStateOf(listenerOn(ctx)) }
-    var menu by remember { mutableStateOf(false) }
-    var addT by remember { mutableStateOf(false) }
-    var filters by remember { mutableStateOf(false) }
-    var catSheet by remember { mutableStateOf(false) }
+    var enabled by rememberSaveable { mutableStateOf(listenerOn(ctx)) }
+    var menu by rememberSaveable { mutableStateOf(false) }
+    var addT by rememberSaveable { mutableStateOf(false) }
+    var filters by rememberSaveable { mutableStateOf(false) }
+    var catSheet by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Category?>(null) }
     fun say(m: String) { scope.launch { snack.showSnackbar(m) } }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var confirmUndo by rememberSaveable { mutableStateOf(false) }
+    var pendingRestore by remember { mutableStateOf<String?>(null) }
     val del: (Txn) -> Unit = { t ->
         Store.delTxn(t)
         scope.launch {
@@ -184,7 +190,10 @@ fun App() {
         uri?.let { say(if (runCatching { ctx.contentResolver.openOutputStream(it)!!.use { o -> o.write(Store.backup().toByteArray()) } }.isSuccess) "Backup saved" else "Backup failed") }
     }
     val rs = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { say(if (runCatching { Store.restore(ctx.contentResolver.openInputStream(it)!!.bufferedReader().readText()) }.isSuccess) "Data restored" else "Not a valid backup file") }
+        uri?.let { u ->
+            val txt = runCatching { ctx.contentResolver.openInputStream(u)!!.bufferedReader().readText() }.getOrNull()
+            if (txt != null && Store.summarize(txt) != null) pendingRestore = txt else say("Not a valid backup file")
+        }
     }
     val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri?.let { say(if (runCatching { ctx.contentResolver.openOutputStream(it)!!.use { o -> o.write(Store.exportCsv().toByteArray()) } }.isSuccess) "CSV exported" else "Export failed") }
@@ -195,7 +204,7 @@ fun App() {
         owner.lifecycle.addObserver(o); onDispose { owner.lifecycle.removeObserver(o) }
     }
     val haptic = LocalHapticFeedback.current
-    var firstTab by remember { mutableStateOf(true) }
+    var firstTab by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(pager.settledPage) { if (firstTab) firstTab = false else haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     val go: (Int) -> Unit = { i -> scope.launch { pager.animateScrollToPage(i) } }
     Scaffold(
@@ -203,26 +212,26 @@ fun App() {
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = { BottomBar(pager.currentPage, go) { addT = true } }
     ) { pad ->
-        Column(Modifier.padding(pad)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(pad).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Crossfade(pager.currentPage, label = "title") { p ->
-                        Text(when (p) { 0 -> greeting(); 1 -> "Budgets"; 2 -> "Commitment"; 3 -> "Debt"; else -> "History" }, style = MaterialTheme.typography.headlineLarge)
+                        Text(tr(when (p) { 0 -> greeting(); 1 -> "Budgets"; 2 -> "Salary"; 3 -> "Debt"; else -> "History" }), style = MaterialTheme.typography.headlineLarge)
                     }
                     Text(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date()), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Box {
-                    Surface(onClick = { menu = true }, modifier = Modifier.size(48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Surface(onClick = { settings = true }, modifier = Modifier.size(48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.MoreHoriz, "More options") }
                     }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("History") }, leadingIcon = { Icon(Icons.Filled.History, null) }, onClick = { menu = false; go(4) })
-                        DropdownMenuItem(text = { Text("Backup data") }, leadingIcon = { Icon(Icons.Filled.Upload, null) }, onClick = { menu = false; bk.launch("TrackIt-backup.json") })
-                        DropdownMenuItem(text = { Text("Restore data") }, leadingIcon = { Icon(Icons.Filled.Download, null) }, onClick = { menu = false; rs.launch(arrayOf("*/*")) })
-                        DropdownMenuItem(text = { Text("Export payments (CSV)") }, leadingIcon = { Icon(Icons.Filled.TableChart, null) }, onClick = { menu = false; csv.launch("TrackIt-payments.csv") })
-                        DropdownMenuItem(text = { Text("Notification filters") }, leadingIcon = { Icon(Icons.Filled.FilterList, null) }, onClick = { menu = false; filters = true })
+) {
+                        DropdownMenuItem(text = { Text(tr("History")) }, leadingIcon = { Icon(Icons.Filled.History, null) }, onClick = { menu = false; go(4) })
+                        DropdownMenuItem(text = { Text(tr("Backup data")) }, leadingIcon = { Icon(Icons.Filled.Upload, null) }, onClick = { menu = false; bk.launch("TrackIt-backup.json") })
+                        DropdownMenuItem(text = { Text(tr("Restore data")) }, leadingIcon = { Icon(Icons.Filled.Download, null) }, onClick = { menu = false; rs.launch(arrayOf("*/*")) })
+                        DropdownMenuItem(text = { Text(tr("Export payments (CSV)")) }, leadingIcon = { Icon(Icons.Filled.TableChart, null) }, onClick = { menu = false; csv.launch("TrackIt-payments.csv") })
+                        DropdownMenuItem(text = { Text(tr("Notification filters")) }, leadingIcon = { Icon(Icons.Filled.FilterList, null) }, onClick = { menu = false; filters = true })
                         HorizontalDivider()
-                        DropdownMenuItem(text = { Text("Due reminders") }, leadingIcon = { Icon(Icons.Filled.Alarm, null) }, trailingIcon = { if (Store.remindOn.value) Icon(Icons.Filled.Check, "On") }, onClick = { Store.setRemind(!Store.remindOn.value) })
+                        DropdownMenuItem(text = { Text(tr("Due reminders")) }, leadingIcon = { Icon(Icons.Filled.Alarm, null) }, trailingIcon = { if (Store.remindOn.value) Icon(Icons.Filled.Check, "On") }, onClick = { Store.setRemind(!Store.remindOn.value) })
                         HorizontalDivider()
                         listOf(Triple("SYSTEM", "Theme: System", Icons.Filled.SettingsBrightness), Triple("LIGHT", "Theme: Light", Icons.Filled.LightMode), Triple("DARK", "Theme: Dark", Icons.Filled.DarkMode)).forEach { (k, l, ic) ->
                             DropdownMenuItem(text = { Text(l) }, leadingIcon = { Icon(ic, null) }, trailingIcon = { if (Store.theme.value == k) Icon(Icons.Filled.Check, "Selected") }, onClick = { menu = false; Store.setTheme(k) })
@@ -246,18 +255,18 @@ fun App() {
                 }
             }
             AnimatedVisibility(!enabled) {
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), shape = MaterialTheme.shapes.large,
+                Card(Modifier.fillMaxWidth().widthIn(max = 640.dp).padding(horizontal = 16.dp).padding(bottom = 8.dp), shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer)) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text("Payments aren't being tracked", fontWeight = FontWeight.Bold)
-                            Text("Allow notification access to detect payment alerts.", style = MaterialTheme.typography.bodySmall)
+                            Text(tr("Payments aren't being tracked"), fontWeight = FontWeight.Bold)
+                            Text(tr("Allow notification access to detect payment alerts."), style = MaterialTheme.typography.bodySmall)
                         }
-                        FilledTonalButton({ ctx.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }) { Text("Enable") }
+                        FilledTonalButton({ ctx.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }) { Text(tr("Enable")) }
                     }
                 }
             }
-            HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().widthIn(max = 640.dp), beyondViewportPageCount = 1) { page ->
                 Box(Modifier.graphicsLayer {
                     val off = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
                     alpha = 1f - off * 0.5f; scaleX = 1f - off * 0.05f; scaleY = 1f - off * 0.05f
@@ -275,6 +284,15 @@ fun App() {
     }
     if (addT) AddTxnSheet { addT = false }
     if (filters) FiltersSheet { filters = false }
+    if (settings) SettingsSheet({ settings = false }, { bk.launch("TrackIt-backup.json") }, { rs.launch(arrayOf("*/*")) }, { csv.launch("TrackIt-payments.csv") },
+        { settings = false; filters = true }, { settings = false; go(4) }, { confirmUndo = true })
+    pendingRestore?.let { txt ->
+        ConfirmDialog("Replace all data?", (Store.summarize(txt) ?: "") + " " + tr("Your current data is saved first, so you can undo this from Settings."), "Restore",
+            { Store.saveAutoBackup(); say(if (runCatching { Store.restore(txt) }.isSuccess) "Data restored" else "Restore failed"); pendingRestore = null }, { pendingRestore = null })
+    }
+    if (confirmUndo) ConfirmDialog("Undo last restore?", "Your data from before the last restore will be brought back.", "Undo restore",
+        { say(if (Store.restoreAutoBackup()) "Previous data restored" else "No safety copy found"); confirmUndo = false; settings = false }, { confirmUndo = false })
+    if (!Store.onboarded.value) OnboardingSheet({ ctx.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }, { go(2) }) { Store.finishOnboarding() }
     if (catSheet) CatSheet(editing) { catSheet = false }
     Store.openId.value?.let { id ->
         val t = Store.txns.find { it.id == id }
@@ -302,11 +320,11 @@ private val ink = Color(0xFF2B2620)
 fun Activity(onDelete: (Txn) -> Unit, goBudgets: () -> Unit) {
     var pick by remember { mutableStateOf<Txn?>(null) }
     var sel by remember { mutableStateOf<Long?>(null) }
-    var showAll by remember { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val week = remember { weekDays() }
     val now = System.currentTimeMillis()
     val today = week.firstOrNull { now - it in 0 until 86400000L } ?: week[0]
-    val rows = Store.cats.map { it to Store.spent(it) }
+    val rows by remember { derivedStateOf { Store.cats.map { it to Store.spent(it) } } }
     val monthStart = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
     val unc = Store.txns.filter { it.category == "Uncategorized" && !it.billPay && !it.reimb && it.time >= monthStart }.sumOf { it.amount }
     val cyc = Store.cycle.value
@@ -334,11 +352,11 @@ fun Activity(onDelete: (Txn) -> Unit, goBudgets: () -> Unit) {
                 Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                         Column {
-                            Text(if (cyc != null) "Spent this cycle" else "Spent this period", style = MaterialTheme.typography.labelMedium)
+                            Text(tr(if (cyc != null) "Spent this cycle" else "Spent this period"), style = MaterialTheme.typography.labelMedium)
                             Text(rm(shown.toDouble()), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp), maxLines = 1)
                         }
                         if (cyc != null) Column(horizontalAlignment = Alignment.End) {
-                            Text("Safe to spend", style = MaterialTheme.typography.labelSmall)
+                            Text(tr("Safe to spend"), style = MaterialTheme.typography.labelSmall)
                             Text(if (Store.hideBal.value) "RM ••••" else if (dl != null && cleft > 0) "${rm(cleft / dl)}/day" else rm(cleft), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -372,7 +390,7 @@ fun Activity(onDelete: (Txn) -> Unit, goBudgets: () -> Unit) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 SectionLabel(if (sel == null) "Recent activity" else dayLabel(sel!!) + " · " + rm(list0.filter { !it.income }.sumOf { it.amount }))
-                TextButton({ showAll = true }) { Icon(Icons.Filled.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Search & see all") }
+                TextButton({ showAll = true }) { Icon(Icons.Filled.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Search & see all")) }
             }
         }
         if (list0.isEmpty()) item {
@@ -397,20 +415,20 @@ fun Activity(onDelete: (Txn) -> Unit, goBudgets: () -> Unit) {
 
 @Composable
 fun Budgets(onEdit: (Category) -> Unit, onNew: () -> Unit) {
-    val rows = Store.cats.map { it to Store.spent(it) }
+    val rows by remember { derivedStateOf { Store.cats.map { it to Store.spent(it) } } }
     val total = rows.sumOf { it.second }
     val top = rows.filter { it.second > 0 || it.first.budget > 0 }.sortedByDescending { it.second }.take(8)
-    var arrange by remember { mutableStateOf(false) }
+    var arrange by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(rm(total), style = MaterialTheme.typography.displayMedium)
-                Text("spent across ${Store.cats.size} categories this period", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("spent across ${Store.cats.size} categories (each uses its own period)", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item(key = "m_arrange") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton({ arrange = true }) { Icon(Icons.Filled.Tune, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Arrange") }
+                TextButton({ arrange = true }) { Icon(Icons.Filled.Tune, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Arrange")) }
             }
         }
         Store.bOrder.toList().forEach { id ->
@@ -419,10 +437,10 @@ fun Budgets(onEdit: (Category) -> Unit, onNew: () -> Unit) {
         item(key = "m_donut") {
             Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(20.dp)) {
-                    Text("Spending by category", style = MaterialTheme.typography.titleMedium)
-                    Text("Share of spending in each category this period.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("Spending by category"), style = MaterialTheme.typography.titleMedium)
+                    Text(tr("Share of spending in each category this period."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(16.dp))
-                    if (total <= 0) Text("Add payments to see your chart.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (total <= 0) Text(tr("Add payments to see your chart."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else SpendDonut(rows.map { it.first.name to it.second }.filter { it.second > 0 }, total)
                 }
             }
@@ -454,7 +472,7 @@ fun Budgets(onEdit: (Category) -> Unit, onNew: () -> Unit) {
                         }
                     } else Text("${rm(v)} spent · no budget set", style = MaterialTheme.typography.bodyMedium)
                     val lk = Store.items.filter { it.catName == c.name }
-                    if (lk.isNotEmpty()) Text("Commitments: " + lk.joinToString { it.name + if (it.paid) " ✓" else "" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    if (lk.isNotEmpty()) Text(tr("Commitments: ") + lk.joinToString { it.name + if (it.paid) " ✓" else "" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                     if (c.keywords.isNotBlank()) Text(c.keywords, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -497,22 +515,23 @@ fun History() {
 
 @Composable
 fun Field(v: String, onChange: (String) -> Unit, label: String, kb: KeyboardType = KeyboardType.Text, err: String? = null) =
-    OutlinedTextField(v, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = kb != KeyboardType.Text || label == "Name" || label == "Merchant" || label.startsWith("Merchant") || label.startsWith("Carry") || label == "Keyword" || label.startsWith("New group") || label.startsWith("Who"),
+    OutlinedTextField(v, onChange, Modifier.fillMaxWidth(), label = { Text(tr(label)) }, singleLine = kb != KeyboardType.Text || label == "Name" || label == "Merchant" || label.startsWith("Merchant") || label.startsWith("Carry") || label == "Keyword" || label.startsWith("New group") || label.startsWith("Who"),
         isError = err != null, supportingText = { if (err != null) Text(err) }, shape = MaterialTheme.shapes.medium, keyboardOptions = KeyboardOptions(keyboardType = kb))
 
 @Composable
 fun EditTxnSheet(t: Txn, onDelete: (Txn) -> Unit, close: () -> Unit) {
-    var amt by remember(t.id) { mutableStateOf("%.2f".format(t.amount)) }
-    var mer by remember(t.id) { mutableStateOf(t.merchant) }
-    var cat by remember(t.id) { mutableStateOf(t.category) }
-    var inc by remember(t.id) { mutableStateOf(t.income) }
-    var cnt by remember(t.id) { mutableStateOf(t.counted) }
-    var memo by remember(t.id) { mutableStateOf(t.note) }
-    var splitOpen by remember(t.id) { mutableStateOf(false) }
-    var later by remember(t.id) { mutableStateOf(t.later) }
-    var months by remember(t.id) { mutableStateOf("1") }
-    var fee by remember(t.id) { mutableStateOf("") }
-    var paidN by remember(t.id) { mutableStateOf("0") }
+    var amt by rememberSaveable(t.id) { mutableStateOf("%.2f".format(t.amount)) }
+    var mer by rememberSaveable(t.id) { mutableStateOf(t.merchant) }
+    var cat by rememberSaveable(t.id) { mutableStateOf(t.category) }
+    var inc by rememberSaveable(t.id) { mutableStateOf(t.income) }
+    var cnt by rememberSaveable(t.id) { mutableStateOf(t.counted) }
+    var memo by rememberSaveable(t.id) { mutableStateOf(t.note) }
+    var splitOpen by rememberSaveable(t.id) { mutableStateOf(false) }
+    var later by rememberSaveable(t.id) { mutableStateOf(t.later) }
+    var months by rememberSaveable(t.id) { mutableStateOf("1") }
+    var fee by rememberSaveable(t.id) { mutableStateOf("") }
+    var paidN by rememberSaveable(t.id) { mutableStateOf("0") }
+    var more by rememberSaveable(t.id) { mutableStateOf(t.note.isNotBlank() || t.split.isNotBlank() || t.income || Store.linksOf(t.id).isNotEmpty()) }
     val v = amt.replace(",", ".").toDoubleOrNull()
     val sel = remember(t.id) { mutableStateMapOf<String, String>() }
     val linkedNow = Store.linksOf(t.id)
@@ -520,29 +539,33 @@ fun EditTxnSheet(t: Txn, onDelete: (Txn) -> Unit, close: () -> Unit) {
     Sheet("Edit payment", close) {
         Field(amt, { amt = it }, "Amount RM", KeyboardType.Decimal, if (v == null || v <= 0) "Enter a valid amount" else null)
         Field(mer, { mer = it }, "Merchant")
-        NoteField(memo) { memo = it }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("This is income (not counted as spending)", Modifier.weight(1f))
-            Switch(inc, { inc = it })
-        }
-        if (inc) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Include in salary balance", Modifier.weight(1f))
-            Switch(cnt, { cnt = it })
-        }
         if (!inc) {
             CategoryField(cat) { cat = it }
             val hist = Store.history(mer)
-            if (hist.isNotEmpty()) Text("Usually: " + hist.joinToString { "${it.first} (${it.second})" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (t.split.isNotBlank()) Text("Split: " + Store.parts(t).joinToString { "${it.first} ${rm(it.second)}" }, style = MaterialTheme.typography.bodySmall)
+            if (hist.isNotEmpty()) Text(tr("Usually: ") + hist.joinToString { "${it.first} (${it.second})" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton({ more = !more }, Modifier.fillMaxWidth()) { Text(tr(if (more) "Fewer options" else "More options")); Icon(if (more) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null) }
+        if (more) {
+        NoteField(memo) { memo = it }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("This is income (not counted as spending)"), Modifier.weight(1f))
+            Switch(inc, { inc = it })
+        }
+        if (inc) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Include in salary balance"), Modifier.weight(1f))
+            Switch(cnt, { cnt = it })
+        }
+        if (!inc) {
+            if (t.split.isNotBlank()) Text(tr("Split: ") + Store.parts(t).joinToString { "${it.first} ${rm(it.second)}" }, style = MaterialTheme.typography.bodySmall)
             TextButton({ splitOpen = true }, Modifier.fillMaxWidth()) { Text(if (t.split.isNotBlank()) "Edit split" else "Split across categories") }
         }
-        if (t.later) Text("SPayLater purchase. Manage or delete the plan in the Debt tab.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (t.later) Text(tr("SPayLater purchase. Manage or delete the plan in the Debt tab."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!inc && !t.later && !t.billPay && Store.items.isNotEmpty()) {
             SectionLabel("Pays commitment")
             linkedNow.forEach { l ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text((Store.items.firstOrNull { it.id == l.itemId }?.name ?: "") + " · " + rm(l.amount), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton({ Store.unlink(l) }) { Text("Unlink") }
+                    TextButton({ Store.unlink(l) }) { Text(tr("Unlink")) }
                 }
             }
             Store.items.filter { !it.paid && it.amount - it.paidPart > 0.005 }.sortedBy { if (it.due == 0) 99 else it.due }.forEach { i ->
@@ -564,13 +587,14 @@ fun EditTxnSheet(t: Txn, onDelete: (Txn) -> Unit, close: () -> Unit) {
             if (linkedNow.isNotEmpty() || sel.isNotEmpty()) Text("Allocated ${rm(alloc)} of ${rm(v ?: t.amount)} · remaining ${rm((v ?: t.amount) - alloc)}", style = MaterialTheme.typography.bodySmall,
                 color = if (alloc > (v ?: t.amount) + 0.005) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        }
         PrimaryButton("Save changes", v != null && v > 0 && alloc <= v + 0.005) {
             val u = t.copy(amount = v!!, merchant = mer.trim().ifBlank { t.merchant }, category = if (inc) "Income" else if (cat == "Income") "Uncategorized" else cat, income = inc, counted = cnt, split = if (cat != t.category || Math.abs(v!! - t.amount) > 0.004) "" else t.split, note = memo.trim())
             Store.updateTxn(t, u)
             Store.linkAll(u.id, sel.mapNotNull { (id, a) -> a.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0 }?.let { id to it } })
             close()
         }
-        TextButton({ close(); onDelete(t) }, Modifier.fillMaxWidth()) { Text("Delete payment", color = MaterialTheme.colorScheme.error) }
+        TextButton({ close(); onDelete(t) }, Modifier.fillMaxWidth()) { Text(tr("Delete payment"), color = MaterialTheme.colorScheme.error) }
     }
     if (splitOpen) SplitSheet(t) { splitOpen = false; close() }
 }
@@ -578,16 +602,16 @@ fun EditTxnSheet(t: Txn, onDelete: (Txn) -> Unit, close: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddTxnSheet(close: () -> Unit) {
-    var amt by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var cat by remember { mutableStateOf("Uncategorized") }
+    var amt by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+    var cat by rememberSaveable { mutableStateOf("Uncategorized") }
     var time by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var pickDate by remember { mutableStateOf(false) }
-    var later by remember { mutableStateOf(false) }
-    var months by remember { mutableStateOf("1") }
-    var fee by remember { mutableStateOf("") }
-    var paidN by remember { mutableStateOf("0") }
-    var memo by remember { mutableStateOf("") }
+    var pickDate by rememberSaveable { mutableStateOf(false) }
+    var later by rememberSaveable { mutableStateOf(false) }
+    var months by rememberSaveable { mutableStateOf("1") }
+    var fee by rememberSaveable { mutableStateOf("") }
+    var paidN by rememberSaveable { mutableStateOf("0") }
+    var memo by rememberSaveable { mutableStateOf("") }
     val v = amt.replace(",", ".").toDoubleOrNull()
     Sheet("Add payment", close) {
         Field(amt, { amt = it }, "Amount RM", KeyboardType.Decimal)
@@ -610,7 +634,7 @@ fun AddTxnSheet(close: () -> Unit) {
                     time = Calendar.getInstance().apply { set(u.get(Calendar.YEAR), u.get(Calendar.MONTH), u.get(Calendar.DAY_OF_MONTH)) }.timeInMillis
                 }
                 pickDate = false
-            }) { Text("OK") }
+            }) { Text(tr("OK")) }
         }) { DatePicker(st) }
     }
 }
@@ -619,7 +643,7 @@ fun AddTxnSheet(close: () -> Unit) {
 fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background, shape = MaterialTheme.shapes.large) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr(title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             content()
         }
     }
@@ -628,13 +652,14 @@ fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CatSheet(edit: Category?, close: () -> Unit) {
-    var n by remember { mutableStateOf(edit?.name ?: "") }
+    var n by rememberSaveable { mutableStateOf(edit?.name ?: "") }
     val kws = remember { mutableStateListOf<String>().apply { addAll((edit?.keywords ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }) } }
-    var kin by remember { mutableStateOf("") }
-    var b by remember { mutableStateOf(edit?.budget?.takeIf { it > 0 }?.let { "%.2f".format(it) } ?: "") }
-    var p by remember { mutableStateOf(edit?.period ?: "MONTHLY") }
-    var d by remember { mutableStateOf((edit?.startDay ?: 1).toString()) }
+    var kin by rememberSaveable { mutableStateOf("") }
+    var b by rememberSaveable { mutableStateOf(edit?.budget?.takeIf { it > 0 }?.let { "%.2f".format(it) } ?: "") }
+    var p by rememberSaveable { mutableStateOf(edit?.period ?: "MONTHLY") }
+    var d by rememberSaveable { mutableStateOf((edit?.startDay ?: 1).toString()) }
     val dup = Store.cats.any { it.name.equals(n.trim(), true) && it.name != edit?.name }
+    var confirmDel by rememberSaveable { mutableStateOf(false) }
     fun addKw() {
         kin.split(",").map { it.trim() }.filter { w -> w.isNotEmpty() && kws.none { it.equals(w, true) } }.forEach { kws.add(it) }
         kin = ""
@@ -642,12 +667,12 @@ fun CatSheet(edit: Category?, close: () -> Unit) {
     Sheet(if (edit == null) "New category" else "Edit category", close, true) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.padding(top = 8.dp)) { CatAvatar(n.ifBlank { "?" }, 52.dp) }
-            OutlinedTextField(n, { n = it }, Modifier.weight(1f), label = { Text("Name") }, singleLine = true, isError = dup,
-                supportingText = { if (dup) Text("Name already used") }, shape = MaterialTheme.shapes.medium)
+            OutlinedTextField(n, { n = it }, Modifier.weight(1f), label = { Text(tr("Name")) }, singleLine = true, isError = dup,
+                supportingText = { if (dup) Text(tr("Name already used")) }, shape = MaterialTheme.shapes.medium)
         }
         Group("Keywords") {
-            Text("Payments from a merchant containing a keyword go into this category.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (kws.isEmpty()) Text("No keywords yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Payments from a merchant containing a keyword go into this category."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (kws.isEmpty()) Text(tr("No keywords yet"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 kws.toList().forEach { k ->
                     InputChip(selected = false, onClick = { kws.remove(k) }, label = { Text(k) },
@@ -655,14 +680,14 @@ fun CatSheet(edit: Category?, close: () -> Unit) {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(kin, { kin = it }, Modifier.weight(1f), label = { Text("Add keyword") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+                OutlinedTextField(kin, { kin = it }, Modifier.weight(1f), label = { Text(tr("Add keyword")) }, singleLine = true, shape = MaterialTheme.shapes.medium,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { addKw() }))
                 FilledTonalIconButton({ addKw() }, enabled = kin.isNotBlank()) { Icon(Icons.Filled.Add, "Add keyword") }
             }
         }
         Group("Budget") {
             Field(b, { b = it }, "Budget RM (optional)", KeyboardType.Decimal)
-            Text("Resets", style = MaterialTheme.typography.labelLarge)
+            Text(tr("Resets"), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("DAILY" to "Daily", "WEEKLY" to "Weekly", "MONTHLY" to "Monthly", "YEARLY" to "Yearly", "CYCLE" to "Salary cycle").forEach { (k, l) ->
                     FilterChip(selected = p == k, onClick = { p = k }, label = { Text(l) })
@@ -676,7 +701,10 @@ fun CatSheet(edit: Category?, close: () -> Unit) {
             if (edit == null) Store.addCat(nc) else Store.editCat(edit, nc)
             close()
         }
-        if (edit != null) TextButton({ Store.delCat(edit); close() }, Modifier.fillMaxWidth()) { Text("Delete category", color = MaterialTheme.colorScheme.error) }
+        if (edit != null) {
+            TextButton({ confirmDel = true }, Modifier.fillMaxWidth()) { Text(tr("Delete category"), color = MaterialTheme.colorScheme.error) }
+            if (confirmDel) ConfirmDialog("Delete category?", edit.name, "Delete", { Store.delCat(edit); close() }, { confirmDel = false })
+        }
     }
 }
 
@@ -716,24 +744,24 @@ fun TxnRow(t: Txn, onClick: () -> Unit) {
 
 @Composable
 fun AllPaymentsSheet(onClose: () -> Unit, onPick: (Txn) -> Unit) {
-    var q by remember { mutableStateOf("") }
-    var cat by remember { mutableStateOf("All") }
+    var q by rememberSaveable { mutableStateOf("") }
+    var cat by rememberSaveable { mutableStateOf("All") }
     var off by remember { mutableIntStateOf(0) }
     val cal = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0); add(Calendar.MONTH, -off) }
     val s = cal.timeInMillis
     val e = (cal.clone() as Calendar).apply { add(Calendar.MONTH, 1) }.timeInMillis
-    val list = Store.txns.filter { it.time in s until e && (cat == "All" || it.category == cat) && (q.isBlank() || it.merchant.contains(q.trim(), true) || it.note.contains(q.trim(), true)) }
+    val list = Store.txns.filter { (q.isNotBlank() || it.time in s until e) && (cat == "All" || it.category == cat) && (q.isBlank() || it.merchant.contains(q.trim(), true) || it.note.contains(q.trim(), true)) }
     Sheet("All payments", onClose, true) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             IconButton({ off++ }) { Icon(Icons.Filled.ChevronLeft, "Previous month") }
-            Text(SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(s)), style = MaterialTheme.typography.titleMedium)
+            Text(if (q.isNotBlank()) tr("All months") else SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(s)), style = MaterialTheme.typography.titleMedium)
             IconButton({ if (off > 0) off-- }, enabled = off > 0) { Icon(Icons.Filled.ChevronRight, "Next month") }
         }
         Field(q, { q = it }, "Merchant or note")
         Chips((listOf("All") + Store.cats.map { it.name } + listOf("Uncategorized", "Income")).map { it to it }, cat) { cat = it }
         Text("${rm(list.filter { !it.income }.sumOf { it.amount })} spent · ${rm(list.filter { it.income }.sumOf { it.amount })} in · ${list.size} payments",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (list.isEmpty()) Text("No payments match.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (list.isEmpty()) Text(tr("No payments match."), color = MaterialTheme.colorScheme.onSurfaceVariant)
         list.forEach { t -> TxnRow(t) { onPick(t) } }
     }
 }
@@ -752,15 +780,15 @@ fun trend(monthly: Boolean): List<Pair<String, Double>> {
 
 @Composable
 fun TrendCard() {
-    var monthly by remember { mutableStateOf(false) }
+    var monthly by rememberSaveable { mutableStateOf(false) }
     val data = trend(monthly)
     val max = (data.maxOfOrNull { it.second } ?: 0.0).coerceAtLeast(1.0)
     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("Spending trend", style = MaterialTheme.typography.titleMedium)
-                    Text(if (monthly) "Last 6 months" else "Last 7 days", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("Spending trend"), style = MaterialTheme.typography.titleMedium)
+                    Text(tr(if (monthly) "Last 6 months" else "Last 7 days"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Chips(listOf("D" to "Daily", "M" to "Monthly"), if (monthly) "M" else "D") { monthly = it == "M" }
             }
@@ -787,7 +815,7 @@ fun CycleSnapCard(c: CSnap) {
                     Icon(Icons.Filled.Savings, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Salary cycle", style = MaterialTheme.typography.titleMedium)
+                    Text(tr("Salary cycle"), style = MaterialTheme.typography.titleMedium)
                     Text(fmtDate(c.start) + " – " + fmtDate(c.end - 1), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Pill(if (left >= 0) "Saved ${rm(left)}" else "Over ${rm(-left)}",
@@ -795,8 +823,8 @@ fun CycleSnapCard(c: CSnap) {
                     if (left >= 0) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer)
             }
             BudgetBar(c.committed + c.spent, c.salary + c.carryIn + c.income)
-            if (c.carryIn != 0.0) Text("Carried in " + (if (c.carryIn > 0) "+" else "−") + rm(Math.abs(c.carryIn)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (c.carryOut != 0.0) Text("Carried to next cycle " + (if (c.carryOut > 0) "+" else "−") + rm(Math.abs(c.carryOut)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (c.carryIn != 0.0) Text(tr("Carried in ") + (if (c.carryIn > 0) "+" else "−") + rm(Math.abs(c.carryIn)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (c.carryOut != 0.0) Text(tr("Carried to next cycle ") + (if (c.carryOut > 0) "+" else "−") + rm(Math.abs(c.carryOut)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Salary ${rm(c.salary)}" + (if (c.income > 0) " + ${rm(c.income)} income" else "") + " · spent ${rm(c.spent)} · unpaid commitments ${rm(c.committed)}", style = MaterialTheme.typography.bodyMedium)
         }
     }
@@ -824,7 +852,7 @@ fun Stat(label: String, value: String) {
 @Composable
 fun Modifier.enter(i: Int): Modifier {
     if (i > 8) return this
-    var go by remember { mutableStateOf(false) }
+    var go by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(i * 45L); go = true }
     val a by animateFloatAsState(if (go) 1f else 0f, tween(380), label = "in")
     return this.graphicsLayer { alpha = a; translationY = (1f - a) * 36f }
@@ -835,13 +863,13 @@ fun SpendDonut(data: List<Pair<String, Double>>, total: Double) {
     val big = data.filter { it.second / total >= 0.03 }.sortedByDescending { it.second }
     val rest = data.filter { it.second / total < 0.03 }.sumOf { it.second }
     val slices = big.map { Triple(it.first, it.second, catColor(it.first)) } + (if (rest > 0) listOf(Triple("Others", rest, Color.Gray)) else emptyList())
-    var sel by remember { mutableStateOf(-1) }
-    var go by remember { mutableStateOf(false) }
+    var sel by rememberSaveable { mutableStateOf(-1) }
+    var go by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { go = true }
     val prog by animateFloatAsState(if (go) 1f else 0f, tween(900), label = "donut")
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(220.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(220.dp).semantics { contentDescription = "Spending breakdown: " + slices.joinToString { "${it.first} ${(it.second / total * 100).toInt()}%" } }, contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize().padding(20.dp)) {
                 drawArc(track, 0f, 360f, false, style = Stroke(30.dp.toPx()))
                 var start = -90f
@@ -874,8 +902,9 @@ fun Commitment() {
     val cyc = Store.cycle.value
     var sheet by remember { mutableStateOf<String?>(null) }
     var editItem by remember { mutableStateOf<Item?>(null) }
-    var addItem by remember { mutableStateOf(false) }
-    var billSheet by remember { mutableStateOf(false) }
+    var addItem by rememberSaveable { mutableStateOf(false) }
+    var billSheet by rememberSaveable { mutableStateOf(false) }
+    var info by rememberSaveable { mutableStateOf(false) }
     val bill = Store.bill()
     val safe = Store.cycleLeft(); val bal = Store.cashLeft(); val inc = Store.cycleIncome()
     val spent = Store.spentAll(); val unpaid = Store.unpaid()
@@ -895,15 +924,16 @@ fun Commitment() {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = ink)) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (cyc == null) {
-                        Text("Start your salary cycle", style = MaterialTheme.typography.headlineSmall)
-                        Text("Enter your salary and the date it arrived, then pick the commitments you need to pay this cycle.")
-                        Button({ sheet = "new" }, Modifier.fillMaxWidth().height(54.dp), colors = dark) { Text("Start first cycle", fontWeight = FontWeight.SemiBold) }
+                        Text(tr("Start your salary cycle"), style = MaterialTheme.typography.headlineSmall)
+                        Text(tr("Enter your salary and the date it arrived, then pick the commitments you need to pay this cycle."))
+                        Button({ sheet = "new" }, Modifier.fillMaxWidth().height(54.dp), colors = dark) { Text(tr("Start first cycle"), fontWeight = FontWeight.SemiBold) }
                     } else {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column {
-                                Text("Balance", style = MaterialTheme.typography.titleMedium)
+                                Text(tr("Balance"), style = MaterialTheme.typography.titleMedium)
                                 Text("Cycle since ${fmtDate(cyc.start)}", style = MaterialTheme.typography.labelSmall)
                             }
+                            IconButton({ info = true }) { Icon(Icons.Filled.Info, tr("What do these numbers mean?")) }
                         }
                         Text(mk(rm(balShown.toDouble())), Modifier.clip(MaterialTheme.shapes.small).clickable { Store.setHide(!Store.hideBal.value) }, style = MaterialTheme.typography.displayMedium.copy(fontSize = 42.sp), maxLines = 1)
                         Pill(if (Store.hideBal.value) "Amounts hidden" else "Safe to spend ${rm(safe)} after unpaid",
@@ -930,8 +960,8 @@ fun Commitment() {
                             else if (cyc.next > 0) "Next salary: ${fmtDate(cyc.next)}" else "Set the next salary date to see a daily limit",
                             style = MaterialTheme.typography.labelLarge)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Button({ sheet = "new" }, colors = dark) { Text("Start new cycle") }
-                            TextButton({ sheet = "edit" }) { Text("Edit salary", color = ink) }
+                            Button({ sheet = "new" }, colors = dark) { Text(tr("Start new cycle")) }
+                            TextButton({ sheet = "edit" }) { Text(tr("Edit salary"), color = ink) }
                             Spacer(Modifier.weight(1f))
                             IconButton({ Store.setHide(!Store.hideBal.value) }) {
                                 Icon(if (Store.hideBal.value) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (Store.hideBal.value) "Show amounts" else "Hide amounts")
@@ -946,10 +976,10 @@ fun Commitment() {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
-                            Text("Commitments", style = MaterialTheme.typography.titleMedium)
+                            Text(tr("Commitments"), style = MaterialTheme.typography.titleMedium)
                             Text("${Store.items.count { it.paid }} of ${Store.items.size} paid", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        FilledTonalButton({ addItem = true }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add") }
+                        FilledTonalButton({ addItem = true }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Add")) }
                     }
                     if (allAmt > 0) {
                         BudgetBar(paidAmt, allAmt, color = MaterialTheme.colorScheme.tertiary)
@@ -988,12 +1018,13 @@ fun Commitment() {
     if (addItem) ItemSheet(null) { addItem = false }
     editItem?.let { ItemSheet(it) { editItem = null } }
     if (billSheet) BillSheet { billSheet = false }
+    if (info) InfoDialog { info = false }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DateButton(label: String, value: Long, onPick: (Long) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     OutlinedButton({ open = true }, Modifier.fillMaxWidth().height(52.dp)) {
         Icon(Icons.Filled.Event, null); Spacer(Modifier.width(8.dp)); Text("$label: " + if (value > 0) fmtDate(value) else "not set")
     }
@@ -1006,7 +1037,7 @@ fun DateButton(label: String, value: Long, onPick: (Long) -> Unit) {
                     onPick(Calendar.getInstance().apply { clear(); set(u.get(Calendar.YEAR), u.get(Calendar.MONTH), u.get(Calendar.DAY_OF_MONTH)) }.timeInMillis)
                 }
                 open = false
-            }) { Text("OK") }
+            }) { Text(tr("OK")) }
         }) { DatePicker(st) }
     }
 }
@@ -1014,21 +1045,21 @@ fun DateButton(label: String, value: Long, onPick: (Long) -> Unit) {
 @Composable
 fun CycleSheet(newCycle: Boolean, close: () -> Unit) {
     val cyc = Store.cycle.value
-    var sal by remember { mutableStateOf(cyc?.salary?.let { "%.2f".format(it) } ?: "") }
+    var sal by rememberSaveable { mutableStateOf(cyc?.salary?.let { "%.2f".format(it) } ?: "") }
     var recv by remember { mutableLongStateOf(todayStart()) }
     var next by remember { mutableLongStateOf(cyc?.next ?: 0L) }
     val chosen = remember { mutableStateListOf<String>().apply { addAll(Store.tpls.map { it.id }) } }
     val v = sal.replace(",", ".").toDoubleOrNull()
     val prev = Store.cashLeft()
-    var carryOn by remember { mutableStateOf(true) }
-    var carryTxt by remember { mutableStateOf(if (newCycle) "%.2f".format(prev) else "%.2f".format(cyc?.carry ?: 0.0)) }
+    var carryOn by rememberSaveable { mutableStateOf(true) }
+    var carryTxt by rememberSaveable { mutableStateOf(if (newCycle) "%.2f".format(prev) else "%.2f".format(cyc?.carry ?: 0.0)) }
     val cv = carryTxt.replace(",", ".").toDoubleOrNull()
     val needCarry = (newCycle && cyc != null && carryOn) || !newCycle
     Sheet(if (newCycle) "Start new cycle" else "Edit salary", close) {
         Field(sal, { sal = it }, "Salary RM", KeyboardType.Decimal)
         if (newCycle && cyc != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Carry forward previous balance")
+                Text(tr("Carry forward previous balance"))
                 Text("Previous balance ${rm(prev)}" + if (prev < 0) " (overspent, will be deducted)" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(carryOn, { carryOn = it })
@@ -1036,10 +1067,10 @@ fun CycleSheet(newCycle: Boolean, close: () -> Unit) {
         if (needCarry) Field(carryTxt, { carryTxt = it }, "Carry forward amount RM")
         if (newCycle) DateButton("Salary received", recv) { recv = it }
         DateButton("Next salary (estimate)", next) { next = it }
-        if (next > 0) TextButton({ next = 0L }) { Text("Clear next salary date") }
+        if (next > 0) TextButton({ next = 0L }) { Text(tr("Clear next salary date")) }
         if (newCycle) {
             SectionLabel("Commitments to pay this cycle")
-            if (Store.tpls.isEmpty()) Text("No saved commitments yet. Add them after starting the cycle.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (Store.tpls.isEmpty()) Text(tr("No saved commitments yet. Add them after starting the cycle."), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Store.tpls.forEach { t ->
                 Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { if (t.id in chosen) chosen.remove(t.id) else chosen.add(t.id) }, verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(t.id in chosen, { if (it) chosen.add(t.id) else chosen.remove(t.id) })
@@ -1057,16 +1088,16 @@ fun CycleSheet(newCycle: Boolean, close: () -> Unit) {
 
 @Composable
 fun ItemSheet(old: Item?, close: () -> Unit) {
-    var n by remember { mutableStateOf(old?.name ?: "") }
-    var a by remember { mutableStateOf(old?.amount?.let { "%.2f".format(it) } ?: "") }
-    var d by remember { mutableStateOf(old?.due?.takeIf { it > 0 }?.toString() ?: "") }
-    var keep by remember { mutableStateOf(true) }
-    var cat by remember { mutableStateOf(old?.catName ?: "") }
-    var debt by remember { mutableStateOf(old?.debtId ?: "") }
-    var gsel by remember { mutableStateOf(old?.debtId?.let { id -> if (id.startsWith("g:")) id.removePrefix("g:") else (Store.debts.firstOrNull { it.id == id }?.group ?: "") } ?: "") }
-    var moreCats by remember { mutableStateOf(false) }
-    var reimb by remember { mutableStateOf(old?.reimb ?: false) }
-    var who by remember { mutableStateOf(old?.who ?: "") }
+    var n by rememberSaveable { mutableStateOf(old?.name ?: "") }
+    var a by rememberSaveable { mutableStateOf(old?.amount?.let { "%.2f".format(it) } ?: "") }
+    var d by rememberSaveable { mutableStateOf(old?.due?.takeIf { it > 0 }?.toString() ?: "") }
+    var keep by rememberSaveable { mutableStateOf(true) }
+    var cat by rememberSaveable { mutableStateOf(old?.catName ?: "") }
+    var debt by rememberSaveable { mutableStateOf(old?.debtId ?: "") }
+    var gsel by rememberSaveable { mutableStateOf(old?.debtId?.let { id -> if (id.startsWith("g:")) id.removePrefix("g:") else (Store.debts.firstOrNull { it.id == id }?.group ?: "") } ?: "") }
+    var moreCats by rememberSaveable { mutableStateOf(false) }
+    var reimb by rememberSaveable { mutableStateOf(old?.reimb ?: false) }
+    var who by rememberSaveable { mutableStateOf(old?.who ?: "") }
     val v = a.replace(",", ".").toDoubleOrNull()
     Sheet(if (old == null) "Add commitment" else "Edit commitment", close) {
         Field(n, { n = it }, "Name")
@@ -1074,8 +1105,8 @@ fun ItemSheet(old: Item?, close: () -> Unit) {
         Field(d, { d = it.filter { c -> c.isDigit() }.take(2) }, "Due day of month (optional)", KeyboardType.Number)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Reimbursable")
-                Text("I pay first and someone pays me back. Not counted in Safe to spend.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Reimbursable"))
+                Text(tr("I pay first and someone pays me back. Not counted in Safe to spend."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(reimb, { reimb = it })
         }
@@ -1097,13 +1128,13 @@ fun ItemSheet(old: Item?, close: () -> Unit) {
             }
         }
         if (old == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Save to my list for future cycles", Modifier.weight(1f)); Switch(keep, { keep = it })
+            Text(tr("Save to my list for future cycles"), Modifier.weight(1f)); Switch(keep, { keep = it })
         }
         if (old != null && old.reimb) {
             val rs = Store.rcvs.filter { it.itemId == old.id }
             if (rs.isNotEmpty()) {
                 SectionLabel("Received")
-                rs.forEach { r -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(rm(r.amount), Modifier.weight(1f)); TextButton({ Store.undoReceive(r) }) { Text("Undo") } } }
+                rs.forEach { r -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(rm(r.amount), Modifier.weight(1f)); TextButton({ Store.undoReceive(r) }) { Text(tr("Undo")) } } }
             }
         }
         PrimaryButton("Save", n.isNotBlank() && v != null && v > 0 && !(gsel == "SPayLater" && debt.isBlank())) {
@@ -1111,8 +1142,8 @@ fun ItemSheet(old: Item?, close: () -> Unit) {
             close()
         }
         if (old != null) {
-            TextButton({ Store.delItem(old, false); close() }, Modifier.fillMaxWidth()) { Text("Remove from this cycle", color = MaterialTheme.colorScheme.error) }
-            if (Store.tpls.any { it.id == old.id }) TextButton({ Store.delItem(old, true); close() }, Modifier.fillMaxWidth()) { Text("Remove from my list too", color = MaterialTheme.colorScheme.error) }
+            TextButton({ Store.delItem(old, false); close() }, Modifier.fillMaxWidth()) { Text(tr("Remove from this cycle"), color = MaterialTheme.colorScheme.error) }
+            if (Store.tpls.any { it.id == old.id }) TextButton({ Store.delItem(old, true); close() }, Modifier.fillMaxWidth()) { Text(tr("Remove from my list too"), color = MaterialTheme.colorScheme.error) }
         }
     }
 }
@@ -1120,9 +1151,9 @@ fun ItemSheet(old: Item?, close: () -> Unit) {
 @Composable
 fun DebtScreen() {
     var sheet by remember { mutableStateOf<Debt?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var addPl by remember { mutableStateOf(false) }
-    var presetGrp by remember { mutableStateOf("") }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var addPl by rememberSaveable { mutableStateOf(false) }
+    var presetGrp by rememberSaveable { mutableStateOf("") }
     var open by remember { mutableStateOf(setOf<String>()) }
     val total = Store.debts.sumOf { it.balance }
     val orig = Store.debts.sumOf { it.total }
@@ -1131,7 +1162,7 @@ fun DebtScreen() {
             Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Total debt remaining", style = MaterialTheme.typography.labelLarge)
+                    Text(tr("Total debt remaining"), style = MaterialTheme.typography.labelLarge)
                     Text(mk(rm(total)), style = MaterialTheme.typography.displayMedium)
                     val fin = Store.debts.mapNotNull { Store.payoff(it) }.maxByOrNull { it.second }
                     val mon = Store.debts.filter { it.balance > 0.005 }.sumOf { it.monthly }
@@ -1174,7 +1205,7 @@ fun DebtScreen() {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton("Add SPayLater purchase") { addPl = true }
-                OutlinedButton({ adding = true }, Modifier.fillMaxWidth().height(54.dp)) { Text("Add other debt") }
+                OutlinedButton({ adding = true }, Modifier.fillMaxWidth().height(54.dp)) { Text(tr("Add other debt")) }
             }
         }
     }
@@ -1185,16 +1216,17 @@ fun DebtScreen() {
 
 @Composable
 fun DebtSheet(old: Debt?, presetGroup: String = "", close: () -> Unit) {
-    var n by remember { mutableStateOf(old?.name ?: "") }
-    var t by remember { mutableStateOf(old?.total?.let { "%.2f".format(it) } ?: "") }
-    var b by remember { mutableStateOf(old?.balance?.let { "%.2f".format(it) } ?: "") }
-    var mo by remember { mutableStateOf(old?.monthly?.takeIf { it > 0 }?.let { "%.2f".format(it) } ?: "") }
-    var d by remember { mutableStateOf(old?.due?.takeIf { it > 0 }?.toString() ?: "") }
-    var grp by remember { mutableStateOf(old?.group ?: presetGroup) }
-    var newGrp by remember { mutableStateOf("") }
+    var n by rememberSaveable { mutableStateOf(old?.name ?: "") }
+    var t by rememberSaveable { mutableStateOf(old?.total?.let { "%.2f".format(it) } ?: "") }
+    var b by rememberSaveable { mutableStateOf(old?.balance?.let { "%.2f".format(it) } ?: "") }
+    var mo by rememberSaveable { mutableStateOf(old?.monthly?.takeIf { it > 0 }?.let { "%.2f".format(it) } ?: "") }
+    var d by rememberSaveable { mutableStateOf(old?.due?.takeIf { it > 0 }?.toString() ?: "") }
+    var grp by rememberSaveable { mutableStateOf(old?.group ?: presetGroup) }
+    var confirmDel by rememberSaveable { mutableStateOf(false) }
+    var newGrp by rememberSaveable { mutableStateOf("") }
     val gnames = Store.debts.map { it.group }.filter { it.isNotBlank() }.distinct()
     val isPlan = old != null && old.months > 0
-    var pc by remember { mutableStateOf(if (isPlan && old!!.monthly > 0) ((old.total - old.balance) / old.monthly + 0.0001).toInt().toString() else "0") }
+    var pc by rememberSaveable { mutableStateOf(if (isPlan && old!!.monthly > 0) ((old.total - old.balance) / old.monthly + 0.0001).toInt().toString() else "0") }
     val tv = t.replace(",", ".").toDoubleOrNull()
     val mv = mo.replace(",", ".").toDoubleOrNull() ?: 0.0
     val bv = if (b.isBlank()) tv else b.replace(",", ".").toDoubleOrNull()
@@ -1225,11 +1257,12 @@ fun DebtSheet(old: Debt?, presetGroup: String = "", close: () -> Unit) {
                 logs.forEach { l ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("${fmtDate(l.time)} · −${rm(l.amount)}", Modifier.weight(1f))
-                        if (l.itemId.startsWith("bill")) TextButton({ Store.undoPayment(l) }) { Text("Undo") }
+                        if (l.itemId.startsWith("bill")) TextButton({ Store.undoPayment(l) }) { Text(tr("Undo")) }
                     }
                 }
             }
-            TextButton({ Store.delDebt(old); close() }, Modifier.fillMaxWidth()) { Text("Delete debt", color = MaterialTheme.colorScheme.error) }
+            TextButton({ confirmDel = true }, Modifier.fillMaxWidth()) { Text(tr("Delete debt"), color = MaterialTheme.colorScheme.error) }
+            if (confirmDel) ConfirmDialog("Delete debt?", old.name, "Delete", { Store.delDebt(old); close() }, { confirmDel = false })
         }
     }
 }
@@ -1238,8 +1271,8 @@ fun DebtSheet(old: Debt?, presetGroup: String = "", close: () -> Unit) {
 fun LaterOptions(on: Boolean, onOn: (Boolean) -> Unit, months: String, onMonths: (String) -> Unit, fee: String, onFee: (String) -> Unit, paid: String, onPaid: (String) -> Unit, showPlan: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Paid with SPayLater")
-            Text("Counts as spending, but is only deducted from your balance when the bill is paid.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Paid with SPayLater"))
+            Text(tr("Counts as spending, but is only deducted from your balance when the bill is paid."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(on, onOn)
     }
@@ -1260,12 +1293,12 @@ fun BillCard(b: Store.Bill?, onClick: () -> Unit) {
                 Icon(Icons.Filled.CreditCard, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
             }
             Column(Modifier.weight(1f)) {
-                Text("SPayLater bill", style = MaterialTheme.typography.titleMedium)
+                Text(tr("SPayLater bill"), style = MaterialTheme.typography.titleMedium)
                 Text(if (b == null) "No bill due · tap to view payments"
                     else "${SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(b.month))} · ${b.parts.size} purchase${if (b.parts.size > 1) "s" else ""} · due ${fmtDate(b.month)}" + (if (Store.billReserved(b)) "" else " · not reserved yet"),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(if (b == null) "Paid" else rm(b.total), style = MaterialTheme.typography.titleMedium)
+            Text(if (b == null) tr("Paid") else rm(b.total), style = MaterialTheme.typography.titleMedium)
         }
     }
 }
@@ -1275,8 +1308,8 @@ fun BillSheet(close: () -> Unit) {
     val b = Store.bill()
     val logs = Store.dlogs.filter { l -> l.itemId.startsWith("bill") && Store.debts.any { it.id == l.debtId } }.take(12)
     if (b == null && logs.isEmpty()) { LaunchedEffect(Unit) { close() }; return }
-    var amt by remember(b?.total) { mutableStateOf(b?.let { "%.2f".format(it.total) } ?: "") }
-    var link by remember { mutableStateOf(false) }
+    var amt by rememberSaveable(b?.total) { mutableStateOf(b?.let { "%.2f".format(it.total) } ?: "") }
+    var link by rememberSaveable { mutableStateOf(false) }
     var pick by remember { mutableStateOf<String?>(null) }
     val v = amt.replace(",", ".").toDoubleOrNull()
     val cands = Store.txns.filter { !it.income && !it.later && !it.billPay && !it.reimb && it.time > System.currentTimeMillis() - 45L * 86400000L }.take(15)
@@ -1292,8 +1325,8 @@ fun BillSheet(close: () -> Unit) {
             HorizontalDivider()
             Chips(listOf("N" to "New payment", "L" to "Already recorded"), if (link) "L" else "N") { link = it == "L"; pick = null }
             if (link) {
-                Text("Use this if the bill was already paid and the payment is in your list. It is counted once in your balance and removed from category spending.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (cands.isEmpty()) Text("No recent payments found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Use this if the bill was already paid and the payment is in your list. It is counted once in your balance and removed from category spending."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (cands.isEmpty()) Text(tr("No recent payments found."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 cands.forEach { t ->
                     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { pick = t.id; amt = "%.2f".format(minOf(t.amount, b.total)) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(pick == t.id, { pick = t.id; amt = "%.2f".format(minOf(t.amount, b.total)) })
@@ -1305,9 +1338,9 @@ fun BillSheet(close: () -> Unit) {
                 }
             }
             Field(amt, { amt = it }, "Amount to pay RM", KeyboardType.Decimal)
-            Text("Paying less than the total is a partial payment. The remainder stays due.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Paying less than the total is a partial payment. The remainder stays due."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             PrimaryButton("Pay ${rm(v ?: 0.0)}", v != null && v > 0 && v <= b.total + 0.005 && (!link || pick != null)) { Store.payBill(v!!, pick); close() }
-        } else Text("No bill due right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else Text(tr("No bill due right now."), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (logs.isNotEmpty()) {
             HorizontalDivider()
             SectionLabel("Payment history")
@@ -1317,7 +1350,7 @@ fun BillSheet(close: () -> Unit) {
                         Text(Store.debts.firstOrNull { it.id == l.debtId }?.name?.removePrefix("SPayLater · ") ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${fmtDate(l.time)} · ${rm(l.amount)}" + if (l.itemId.startsWith("billtx:")) " · linked payment" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton({ Store.undoPayment(l) }) { Text("Undo") }
+                    TextButton({ Store.undoPayment(l) }) { Text(tr("Undo")) }
                 }
             }
         }
@@ -1327,14 +1360,14 @@ fun BillSheet(close: () -> Unit) {
 @Composable
 fun PlanSheet(close: () -> Unit) {
     val cyc = Store.cycle.value
-    var n by remember { mutableStateOf("") }
-    var p by remember { mutableStateOf("") }
-    var months by remember { mutableStateOf("6") }
-    var fee by remember { mutableStateOf("") }
+    var n by rememberSaveable { mutableStateOf("") }
+    var p by rememberSaveable { mutableStateOf("") }
+    var months by rememberSaveable { mutableStateOf("6") }
+    var fee by rememberSaveable { mutableStateOf("") }
     var date by remember { mutableLongStateOf(todayStart()) }
-    var paid by remember { mutableStateOf("0") }
-    var cat by remember { mutableStateOf("") }
-    var count by remember { mutableStateOf(true) }
+    var paid by rememberSaveable { mutableStateOf("0") }
+    var cat by rememberSaveable { mutableStateOf("") }
+    var count by rememberSaveable { mutableStateOf(true) }
     val pv = p.replace(",", ".").toDoubleOrNull()
     val inCycle = cyc == null || date >= cyc.start
     Sheet("Add SPayLater", close) {
@@ -1350,13 +1383,13 @@ fun PlanSheet(close: () -> Unit) {
             val base = Math.floor(tot / mn * 100) / 100.0
             Text(if (mn == 1) "Bill: ${rm(tot)}" else "${mn - 1} × ${rm(base)} + last ${rm(tot - base * (mn - 1))} (total ${rm(tot)})", fontWeight = FontWeight.SemiBold)
         }
-        Text("Bought by the 20th: first bill is due on the 1st of next month. After the 20th: the 1st of the month after.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("Bought by the 20th: first bill is due on the 1st of next month. After the 20th: the 1st of the month after."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Field(paid, { paid = it.filter { c -> c.isDigit() }.take(2) }, "Instalments already paid", KeyboardType.Number)
         SectionLabel("Category")
         Chips(listOf("" to "None") + Store.cats.map { it.name to it.name }, cat) { cat = it }
         if (inCycle) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Count as spending in this cycle", Modifier.weight(1f)); Switch(count, { count = it })
-        } else Text("Bought before this cycle, so it will not count as spending.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Count as spending in this cycle"), Modifier.weight(1f)); Switch(count, { count = it })
+        } else Text(tr("Bought before this cycle, so it will not count as spending."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         PrimaryButton("Add SPayLater", n.isNotBlank() && pv != null && pv > 0) {
             Store.addPlan(n.trim(), pv!!, months.toIntOrNull() ?: 1, fee.replace(",", ".").toDoubleOrNull() ?: 0.0, date, paid.toIntOrNull() ?: 0, cat.ifBlank { "Uncategorized" }, count && inCycle)
             close()
@@ -1381,25 +1414,25 @@ fun SplitSheet(t: Txn, close: () -> Unit) {
             Field(a, { rows[i] = c to it }, "Amount RM", KeyboardType.Decimal)
         }
         Row {
-            TextButton({ rows.add("" to "") }) { Text("Add part") }
-            if (rows.size > 2) TextButton({ rows.removeAt(rows.lastIndex) }) { Text("Remove last") }
+            TextButton({ rows.add("" to "") }) { Text(tr("Add part")) }
+            if (rows.size > 2) TextButton({ rows.removeAt(rows.lastIndex) }) { Text(tr("Remove last")) }
         }
         PrimaryButton("Save split", ok) { Store.setSplit(t, rows.map { it.first to it.second.replace(",", ".").toDouble() }); close() }
-        if (t.split.isNotBlank()) TextButton({ Store.setSplit(t, emptyList()); close() }, Modifier.fillMaxWidth()) { Text("Remove split", color = MaterialTheme.colorScheme.error) }
+        if (t.split.isNotBlank()) TextButton({ Store.setSplit(t, emptyList()); close() }, Modifier.fillMaxWidth()) { Text(tr("Remove split"), color = MaterialTheme.colorScheme.error) }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FiltersSheet(close: () -> Unit) {
-    var mode by remember { mutableStateOf("IGNORE") }
-    var app by remember { mutableStateOf("") }
-    var kw by remember { mutableStateOf("") }
+    var mode by rememberSaveable { mutableStateOf("IGNORE") }
+    var app by rememberSaveable { mutableStateOf("") }
+    var kw by rememberSaveable { mutableStateOf("") }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Sheet("Notification filters", close, true) {
-        Text("Control which payment notifications are recorded.", color = muted)
+        Text(tr("Control which payment notifications are recorded."), color = muted)
         Group("Rules") {
-            if (Store.rules.isEmpty()) Text("No rules yet", color = muted)
+            if (Store.rules.isEmpty()) Text(tr("No rules yet"), color = muted)
             Store.rules.toList().forEach { r ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1413,16 +1446,16 @@ fun FiltersSheet(close: () -> Unit) {
         Group("Add rule") {
             Chips(listOf("IGNORE" to "Ignore", "ONLY" to "Only record if"), mode) { mode = it }
             Text(if (mode == "IGNORE") "Notifications containing this word are not recorded." else "From the chosen app, only notifications containing this word are recorded.", style = MaterialTheme.typography.bodySmall, color = muted)
-            Text("App", style = MaterialTheme.typography.labelLarge)
+            Text(tr("App"), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(selected = app == "", onClick = { app = "" }, label = { Text("All apps") })
+                FilterChip(selected = app == "", onClick = { app = "" }, label = { Text(tr("All apps")) })
                 Store.seen.take(14).forEach { p -> FilterChip(selected = app == p, onClick = { app = p }, label = { Text(Store.appLabel(p)) }) }
             }
             Field(kw, { kw = it }, "Keyword")
             PrimaryButton("Add rule", kw.isNotBlank() && (mode == "IGNORE" || app.isNotBlank())) { Store.addRule(Rule("r${System.nanoTime()}", app, kw.trim(), mode)); kw = "" }
         }
         Group("Recently ignored") {
-            if (Store.ignored.isEmpty()) Text("Nothing ignored yet", color = muted)
+            if (Store.ignored.isEmpty()) Text(tr("Nothing ignored yet"), color = muted)
             Store.ignored.take(10).forEach { g ->
                 Column {
                     Text(Store.appLabel(g.pkg) + " · " + SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date(g.time)), style = MaterialTheme.typography.labelSmall, color = muted)
@@ -1435,7 +1468,7 @@ fun FiltersSheet(close: () -> Unit) {
 
 @Composable
 fun NoteField(value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(value, { if (it.length <= 200) onChange(it) }, Modifier.fillMaxWidth(), label = { Text("Note (optional)") },
+    OutlinedTextField(value, { if (it.length <= 200) onChange(it) }, Modifier.fillMaxWidth(), label = { Text(tr("Note (optional)")) },
         minLines = 2, maxLines = 3, shape = MaterialTheme.shapes.medium, supportingText = { Text("${value.length}/200") })
 }
 
@@ -1479,13 +1512,13 @@ fun DebtGroupCard(name: String, list: List<Debt>, open: Boolean, onToggle: () ->
 
 @Composable
 fun CategoryField(value: String, onChange: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(onClick = { open = true }, color = MaterialTheme.colorScheme.background, shape = MaterialTheme.shapes.medium) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             CatAvatar(value, 40.dp)
             Column(Modifier.weight(1f)) {
-                Text("Category", style = MaterialTheme.typography.labelSmall, color = muted)
+                Text(tr("Category"), style = MaterialTheme.typography.labelSmall, color = muted)
                 Text(value, style = MaterialTheme.typography.titleMedium)
             }
             Icon(Icons.Filled.ExpandMore, null, tint = muted)
@@ -1497,7 +1530,7 @@ fun CategoryField(value: String, onChange: (String) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryPicker(current: String, close: () -> Unit, onPick: (String) -> Unit) {
-    var q by remember { mutableStateOf("") }
+    var q by rememberSaveable { mutableStateOf("") }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val use = remember { Store.txns.groupingBy { it.category }.eachCount() }
     val all = (Store.cats.map { it.name }.filter { it != "Income" } + "Uncategorized").distinct()
@@ -1515,7 +1548,7 @@ fun CategoryPicker(current: String, close: () -> Unit, onPick: (String) -> Unit)
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.8f).dp).imePadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Select category", style = MaterialTheme.typography.headlineSmall)
+                Text(tr("Select category"), style = MaterialTheme.typography.headlineSmall)
                 IconButton(close) { Icon(Icons.Filled.Close, "Close") }
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1535,7 +1568,7 @@ fun CategoryPicker(current: String, close: () -> Unit, onPick: (String) -> Unit)
                 }
             }
             OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).focusRequester(focus),
-                placeholder = { Text("Search or add new category") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+                placeholder = { Text(tr("Search or add new category")) }, leadingIcon = { Icon(Icons.Filled.Search, null) },
                 trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Filled.Close, "Clear") } },
                 singleLine = true, shape = RoundedCornerShape(28.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (q.isNotBlank() && !exact) create() }))
@@ -1563,7 +1596,7 @@ fun ReceiveCard() {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("To receive", style = MaterialTheme.typography.titleMedium)
+                    Text(tr("To receive"), style = MaterialTheme.typography.titleMedium)
                     Text("Waiting for ${mk(rm(Store.toReceive()))}", style = MaterialTheme.typography.bodySmall)
                 }
                 Icon(Icons.Filled.SwapHoriz, null)
@@ -1574,13 +1607,13 @@ fun ReceiveCard() {
                         Text(i.who.ifBlank { i.name }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${i.name} · ${mk(rm(Store.outstanding(i)))}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    TextButton({ pick = i }) { Text("Mark received") }
+                    TextButton({ pick = i }) { Text(tr("Mark received")) }
                 }
             }
             sug.forEach { (i, t) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("${rm(t.amount)} income on ${fmtDate(t.time)} may be for ${i.who.ifBlank { i.name }}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    FilledTonalButton({ Store.receive(i, minOf(t.amount, Store.outstanding(i)), t.id) }) { Text("Confirm") }
+                    FilledTonalButton({ Store.receive(i, minOf(t.amount, Store.outstanding(i)), t.id) }) { Text(tr("Confirm")) }
                 }
             }
         }
@@ -1591,8 +1624,8 @@ fun ReceiveCard() {
 @Composable
 fun ReceiveSheet(item: Item, close: () -> Unit) {
     val out = Store.outstanding(item)
-    var amt by remember { mutableStateOf("%.2f".format(out)) }
-    var link by remember { mutableStateOf(false) }
+    var amt by rememberSaveable { mutableStateOf("%.2f".format(out)) }
+    var link by rememberSaveable { mutableStateOf(false) }
     var pick by remember { mutableStateOf<String?>(null) }
     val v = amt.replace(",", ".").toDoubleOrNull()
     val cands = Store.txns.filter { t -> t.income && t.time > System.currentTimeMillis() - 45L * 86400000L && Store.rcvs.none { it.txnId == t.id } }.take(15)
@@ -1601,8 +1634,8 @@ fun ReceiveSheet(item: Item, close: () -> Unit) {
         Text("${item.who.ifBlank { item.name }} · waiting for ${rm(out)}", color = muted)
         Chips(listOf("N" to "New income", "L" to "Already recorded"), if (link) "L" else "N") { link = it == "L"; pick = null }
         if (link) {
-            Text("Pick the income already in your list. It is counted once in your balance.", style = MaterialTheme.typography.bodySmall, color = muted)
-            if (cands.isEmpty()) Text("No recent income found.", color = muted)
+            Text(tr("Pick the income already in your list. It is counted once in your balance."), style = MaterialTheme.typography.bodySmall, color = muted)
+            if (cands.isEmpty()) Text(tr("No recent income found."), color = muted)
             cands.forEach { t ->
                 Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { pick = t.id; amt = "%.2f".format(minOf(t.amount, out)) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(pick == t.id, { pick = t.id; amt = "%.2f".format(minOf(t.amount, out)) })
@@ -1655,7 +1688,7 @@ fun CompareCard() {
     val chosen = Store.cmpCats.toList().filter { it == "Total" || Store.cats.any { c -> c.name == it } }.ifEmpty { listOf("Total") }
     val data = compareData(period, chosen)
     val max = (data.maxOfOrNull { it.second.maxOrNull() ?: 0.0 } ?: 0.0).coerceAtLeast(1.0)
-    var more by remember { mutableStateOf(false) }
+    var more by rememberSaveable { mutableStateOf(false) }
     val usage = Store.cats.map { it.name }.sortedByDescending { n -> Store.txns.count { it.category == n } }
     val names = (listOf("Total") + (if (more) usage else usage.take(8)) + chosen).distinct()
     val primary = MaterialTheme.colorScheme.primary
@@ -1664,12 +1697,12 @@ fun CompareCard() {
     val labels = when (period) { "D" -> "today" to "yesterday"; "Y" -> "this year" to "last year"; else -> "this month" to "last month" }
     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Compare categories", style = MaterialTheme.typography.titleMedium)
-            Text("Pick up to 3 categories and a period.", style = MaterialTheme.typography.bodySmall, color = muted)
+            Text(tr("Compare categories"), style = MaterialTheme.typography.titleMedium)
+            Text(tr("Pick up to 3 categories and a period."), style = MaterialTheme.typography.bodySmall, color = muted)
             Chips(listOf("D" to "Day", "M" to "Month", "Y" to "Year"), period) { Store.setCmpPeriod(it) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 names.forEach { n -> FilterChip(selected = n in chosen, onClick = { Store.toggleCmp(n) }, label = { Text(n) }) }
-                if (!more && usage.size > 8) AssistChip({ more = true }, { Text("More…") })
+                if (!more && usage.size > 8) AssistChip({ more = true }, { Text(tr("More…")) })
             }
             chosen.forEachIndexed { k, n ->
                 val cur = data.last().second[k]
@@ -1686,7 +1719,7 @@ fun CompareCard() {
                         if (diff > 0) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer)
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.fillMaxWidth().semantics { contentDescription = "Comparison chart: " + chosen.joinToString() + ". " + data.joinToString("; ") { (l, v) -> l + " " + v.joinToString(", ") { rm(it) } } }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                 data.forEach { (label, vals) ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
@@ -1704,7 +1737,7 @@ fun CompareCard() {
 fun ArrangeSheet(close: () -> Unit) {
     val names = mapOf("donut" to "Spending by category", "compare" to "Compare categories", "trend" to "Spending trend", "cats" to "Category cards")
     Sheet("Arrange Budgets", close) {
-        Text("Move modules up or down, or hide the ones you do not need.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("Move modules up or down, or hide the ones you do not need."), color = MaterialTheme.colorScheme.onSurfaceVariant)
         val order = Store.bOrder.toList()
         order.forEachIndexed { idx, id ->
             Surface(color = MaterialTheme.colorScheme.background, shape = MaterialTheme.shapes.medium) {
@@ -1716,6 +1749,86 @@ fun ArrangeSheet(close: () -> Unit) {
                 }
             }
         }
-        TextButton({ Store.resetModules() }, Modifier.fillMaxWidth()) { Text("Reset to default") }
+        TextButton({ Store.resetModules() }, Modifier.fillMaxWidth()) { Text(tr("Reset to default")) }
+    }
+}
+
+@Composable
+fun ConfirmDialog(title: String, text: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr(title)) }, text = { Text(tr(text)) },
+        confirmButton = { TextButton(onConfirm) { Text(tr(confirm), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } })
+}
+
+@Composable
+fun InfoDialog(onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("What do these numbers mean?")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("Balance = salary + carried forward + income − what you spent and paid. It should match your bank."))
+                Text(tr("Safe to spend = Balance − unpaid commitments (+ money you are waiting to receive)."))
+                Text(tr("Spent & paid = payments recorded this cycle plus commitments you ticked as paid by hand."))
+                Text(tr("Unpaid = commitments not yet paid this cycle."))
+            }
+        }, confirmButton = { TextButton(onDismiss) { Text(tr("Got it")) } })
+}
+
+@Composable
+fun SettingRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.medium) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Icon(icon, null)
+            Column(Modifier.weight(1f)) {
+                Text(tr(title), fontWeight = FontWeight.Medium)
+                if (sub != null) Text(tr(sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            trailing?.invoke()
+        }
+    }
+}
+
+@Composable
+fun SettingsSheet(onClose: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onCsv: () -> Unit, onFilters: () -> Unit, onHistory: () -> Unit, onUndoRestore: () -> Unit) {
+    Sheet("Settings", onClose, true) {
+        Group("Data") {
+            SettingRow(Icons.Filled.Upload, "Backup data", "Save a copy of everything", onClick = onBackup)
+            SettingRow(Icons.Filled.Download, "Restore data", "Replace all data with a backup file", onClick = onRestore)
+            if (Store.hasAutoBackup()) SettingRow(Icons.Filled.Restore, "Undo last restore", onClick = onUndoRestore)
+            SettingRow(Icons.Filled.TableChart, "Export payments (CSV)", onClick = onCsv)
+        }
+        Group("Notifications") {
+            SettingRow(Icons.Filled.FilterList, "Notification filters", "Choose what gets recorded", onClick = onFilters)
+            SettingRow(Icons.Filled.Alarm, "Due reminders", "Alert a day before payments are due",
+                trailing = { Switch(Store.remindOn.value, { Store.setRemind(it) }) }, onClick = { Store.setRemind(!Store.remindOn.value) })
+        }
+        Group("Appearance") {
+            Text(tr("Theme"), style = MaterialTheme.typography.labelLarge)
+            Chips(listOf("SYSTEM" to "System", "LIGHT" to "Light", "DARK" to "Dark"), Store.theme.value) { Store.setTheme(it) }
+            Text(tr("Language"), style = MaterialTheme.typography.labelLarge)
+            Chips(listOf("" to "System", "en" to "English", "ms" to "Bahasa Melayu"), Store.lang.value) { Store.setLang(it) }
+        }
+        Group("More") {
+            SettingRow(Icons.Filled.History, "History", onClick = onHistory)
+        }
+    }
+}
+
+@Composable
+fun OnboardingSheet(onAccess: () -> Unit, onSalary: () -> Unit, onDone: () -> Unit) {
+    var step by rememberSaveable { mutableStateOf(0) }
+    Sheet(when (step) { 0 -> "Welcome to Track It!"; 1 -> "Allow notification access"; else -> "Set up your money" }, onDone) {
+        when (step) {
+            0 -> Text(tr("Track It! reads payment notifications from your banks and wallets and records them for you. Nothing leaves your phone."))
+            1 -> {
+                Text(tr("To record payments automatically, allow Track It! to read notifications."))
+                PrimaryButton("Open settings") { onAccess() }
+            }
+            else -> Text(tr("Start a salary cycle in the Salary tab and create categories in Budgets. You can change everything later."))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onDone) { Text(tr("Skip")) }
+            Spacer(Modifier.weight(1f))
+            Button({ if (step < 2) step++ else { onSalary(); onDone() } }) { Text(if (step < 2) "Next" else "Get started") }
+        }
     }
 }

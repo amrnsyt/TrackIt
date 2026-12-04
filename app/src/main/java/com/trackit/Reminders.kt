@@ -24,7 +24,7 @@ object Reminders {
         nm.createNotificationChannel(NotificationChannel("remind", "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(c, 3004, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun post(id: Int, title: String, text: String) {
-            nm.notify(id, Notification.Builder(c, "remind").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
+            nm.notify(id, Notification.Builder(c, "remind").setSmallIcon(R.drawable.ic_stat_trackit).setContentTitle(title).setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
         }
         if (Store.remindOn.value) {

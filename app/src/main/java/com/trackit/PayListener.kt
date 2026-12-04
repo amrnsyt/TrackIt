@@ -24,7 +24,8 @@ class PayListener : NotificationListenerService() {
         Store.noteSeen(sbn.packageName)
         val m = amt.find(all) ?: return
         if (hint.none { all.lowercase().contains(it) }) return
-        if (!Store.allowed(sbn.packageName, all)) { Store.logIgnored(sbn.packageName, all); return }
+        val why = Store.filterReason(sbn.packageName, all)
+        if (why != null) { Store.logIgnored(sbn.packageName, why); return }
         val v = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: return
         val wallet = sbn.packageName == "com.google.android.apps.walletnfcrel"
         val merchant = (if (wallet) title else who.find(body)?.groupValues?.get(1)?.trim())
@@ -40,7 +41,7 @@ class PayListener : NotificationListenerService() {
         val i = Intent(this, MainActivity::class.java).putExtra("txn", t.id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(this, 1001, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val b = Notification.Builder(this, "rec").setSmallIcon(android.R.drawable.ic_menu_agenda)
+        val b = Notification.Builder(this, "rec").setSmallIcon(R.drawable.ic_stat_trackit)
             .setContentTitle("RM %.2f • %s".format(t.amount, t.merchant))
             .setContentText(t.category + if (Store.uncertain(t.merchant)) " · check category" else " — tap to change")
             .setContentIntent(pi).setAutoCancel(true)

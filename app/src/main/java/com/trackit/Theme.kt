@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -81,7 +82,7 @@ fun CatAvatar(name: String, size: Dp = 44.dp) {
 @Composable
 fun Pill(text: String, bg: Color, fg: Color) {
     Surface(color = bg, contentColor = fg, shape = CircleShape) {
-        Text(text, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Text(tr(text), Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -105,7 +106,7 @@ fun statusText(spent: Double, budget: Double) =
 
 @Composable
 fun SectionLabel(text: String) =
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+    Text(tr(text), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
 
 @Composable
 fun EmptyState(icon: ImageVector, title: String, sub: String) {
@@ -114,8 +115,8 @@ fun EmptyState(icon: ImageVector, title: String, sub: String) {
             Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
         }
         Spacer(Modifier.height(20.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Text(sub, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(tr(title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(tr(sub), Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
 
@@ -130,7 +131,7 @@ fun Sheet(title: String, onClose: () -> Unit, full: Boolean = false, content: @C
             (if (full) Modifier.height((LocalConfiguration.current.screenHeightDp * 0.8f).dp) else Modifier).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).navigationBarsPadding().imePadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.headlineSmall)
+            Text(tr(title), style = MaterialTheme.typography.headlineSmall)
             content()
         }
     }
@@ -140,13 +141,13 @@ fun Sheet(title: String, onClose: () -> Unit, full: Boolean = false, content: @C
 @Composable
 fun Chips(options: List<Pair<String, String>>, selected: String, onSel: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        options.forEach { (k, l) -> FilterChip(selected = selected == k, onClick = { onSel(k) }, label = { Text(l) }) }
+        options.forEach { (k, l) -> FilterChip(selected = selected == k, onClick = { onSel(k) }, label = { Text(tr(l)) }) }
     }
 }
 
 @Composable
 fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) =
-    Button(onClick, Modifier.fillMaxWidth().height(54.dp), enabled = enabled) { Text(text, fontWeight = FontWeight.SemiBold) }
+    Button(onClick, Modifier.fillMaxWidth().height(54.dp), enabled = enabled) { Text(tr(text), fontWeight = FontWeight.SemiBold) }
 
 @Composable
 fun PillBar(label: String, frac: Float, color: Color, text: String) {
@@ -171,3 +172,10 @@ fun TrendBar(label: String, frac: Float, hi: Boolean) {
         Text(label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall)
     }
 }
+
+@Composable
+fun accentText(): Color = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Color(0xFF8A5A00) else MaterialTheme.colorScheme.primary
+
+@Composable
+fun TextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) =
+    androidx.compose.material3.TextButton(onClick, modifier, enabled, colors = ButtonDefaults.textButtonColors(contentColor = accentText()), content = content)

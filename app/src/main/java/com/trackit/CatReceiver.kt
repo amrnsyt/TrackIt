@@ -14,7 +14,7 @@ class CatReceiver : BroadcastReceiver() {
         val t = Store.txns.find { it.id == id } ?: return
         Store.updateTxn(t, t.copy(category = cat))
         c.getSystemService(NotificationManager::class.java).notify(1001,
-            Notification.Builder(c, "rec").setSmallIcon(android.R.drawable.ic_menu_agenda)
+            Notification.Builder(c, "rec").setSmallIcon(R.drawable.ic_stat_trackit)
                 .setContentTitle("RM %.2f • %s".format(t.amount, t.merchant)).setContentText("Moved to $cat").setAutoCancel(true).build())
     }
 }

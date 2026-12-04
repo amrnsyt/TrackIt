@@ -49,6 +49,19 @@ object Store {
     val openId = mutableStateOf<String?>(null)
     val theme = mutableStateOf("SYSTEM")
     val hideBal = mutableStateOf(false)
+    val lang = mutableStateOf("")
+    val onboarded = mutableStateOf(true)
+    fun setLang(v: String) { lang.value = v; sp().edit().putString("lang", v).apply() }
+    fun finishOnboarding() { onboarded.value = true; sp().edit().putBoolean("onb", true).apply() }
+    private fun autoFile() = java.io.File(ctx.filesDir, "auto-backup.json")
+    fun saveAutoBackup() { runCatching { autoFile().writeText(backup()) } }
+    fun hasAutoBackup(): Boolean = ready && autoFile().exists()
+    fun restoreAutoBackup(): Boolean = runCatching { restore(autoFile().readText()) }.isSuccess
+    fun summarize(json: String): String? = try {
+        val o = JSONObject(json)
+        val n = o.getJSONArray("txns").length(); val c = o.getJSONArray("cats").length()
+        if (isMs()) "$n pembayaran, $c kategori." else "$n payments, $c categories."
+    } catch (e: Exception) { null }
     val bOrder = mutableStateListOf("donut", "compare", "trend", "cats")
     val bHidden = mutableStateListOf<String>()
     val cmpPeriod = mutableStateOf("M")
@@ -71,6 +84,8 @@ object Store {
         hideBal.value = sp().getBoolean("hide", false)
         loadRules()
         remindOn.value = sp().getBoolean("remind", true)
+        lang.value = sp().getString("lang", "") ?: ""
+        onboarded.value = sp().getBoolean("onb", sp().contains("cats"))
         loadUi()
         load()
         ready = true
@@ -217,6 +232,7 @@ object Store {
         }
         JSONArray(s.getString("ign", "[]")).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { ignored.add(Ign(it.getLong("t"), it.getString("p"), it.getString("x"))) } }
         JSONArray(s.getString("seen", "[]")).let { a -> for (i in 0 until a.length()) seen.add(a.getString(i)) }
+        if (!s.getBoolean("ign_purged", false)) { ignored.clear(); s.edit().putBoolean("ign_purged", true).apply(); saveRules() }
     }
     private fun saveRules() {
         val r = JSONArray().also { a -> rules.forEach { a.put(JSONObject().put("i", it.id).put("p", it.pkg).put("k", it.keyword).put("m", it.mode)) } }
@@ -229,6 +245,12 @@ object Store {
     fun noteSeen(pkg: String) { if (pkg in seen) return; seen.add(0, pkg); while (seen.size > 40) seen.removeAt(seen.lastIndex); saveRules() }
     fun logIgnored(pkg: String, text: String) { ignored.add(0, Ign(System.currentTimeMillis(), pkg, text)); while (ignored.size > 20) ignored.removeAt(ignored.lastIndex); saveRules() }
     private fun matches(kw: String, text: String) = kw.isNotBlank() && Regex("\\b" + Regex.escape(kw.trim()), RegexOption.IGNORE_CASE).containsMatchIn(text)
+    fun filterReason(pkg: String, text: String): String? {
+        rules.firstOrNull { it.mode == "IGNORE" && (it.pkg.isBlank() || it.pkg == pkg) && matches(it.keyword, text) }?.let { return "Ignore: " + it.keyword }
+        val only = rules.filter { it.mode == "ONLY" && it.pkg == pkg }
+        if (only.isNotEmpty() && only.none { matches(it.keyword, text) }) return "Only record if: " + only.joinToString("/") { it.keyword }
+        return null
+    }
     fun allowed(pkg: String, text: String): Boolean {
         if (rules.any { it.mode == "IGNORE" && (it.pkg.isBlank() || it.pkg == pkg) && matches(it.keyword, text) }) return false
         val only = rules.filter { it.mode == "ONLY" && it.pkg == pkg }
@@ -581,10 +603,10 @@ object Store {
     }
     fun delItem(i: Item, fromList: Boolean) { items.remove(i); if (fromList) tpls.removeAll { it.id == i.id }; saveC() }
 
+    private val partsCache = HashMap<String, List<Pair<String, Double>>>()
     fun parts(t: Txn): List<Pair<String, Double>> {
         if (t.split.isBlank()) return listOf(t.category to t.amount)
-        val a = JSONArray(t.split)
-        return (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getDouble(1) } }
+        return partsCache.getOrPut(t.split) { val a = JSONArray(t.split); (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getDouble(1) } } }
     }
     fun catAmt(t: Txn, cat: String): Double = if (t.billPay || t.reimb) 0.0 else parts(t).filter { it.first == cat }.sumOf { it.second }
     fun setSplit(t: Txn, p: List<Pair<String, Double>>) {
@@ -696,7 +718,7 @@ object Store {
         val pi = PendingIntent.getActivity(ctx, c.name.hashCode(), Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val msg = if (lvl == 100) "%s is over budget: RM %.2f of RM %.2f".format(c.name, sp, c.budget) else "%s has used %d%% of its budget".format(c.name, (pct * 100).toInt())
-        nm.notify(("b" + c.name).hashCode(), Notification.Builder(ctx, "budget").setSmallIcon(android.R.drawable.ic_dialog_alert)
+        nm.notify(("b" + c.name).hashCode(), Notification.Builder(ctx, "budget").setSmallIcon(R.drawable.ic_stat_trackit)
             .setContentTitle("Budget alert").setContentText(msg).setContentIntent(pi).setAutoCancel(true).build())
     }
     private fun autoPay(t: Txn) {
