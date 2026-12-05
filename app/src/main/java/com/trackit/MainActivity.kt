@@ -224,19 +224,6 @@ fun App() {
                     Surface(onClick = { settings = true }, modifier = Modifier.size(48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.MoreHoriz, "More options") }
                     }
-) {
-                        DropdownMenuItem(text = { Text(tr("History")) }, leadingIcon = { Icon(Icons.Filled.History, null) }, onClick = { menu = false; go(4) })
-                        DropdownMenuItem(text = { Text(tr("Backup data")) }, leadingIcon = { Icon(Icons.Filled.Upload, null) }, onClick = { menu = false; bk.launch("TrackIt-backup.json") })
-                        DropdownMenuItem(text = { Text(tr("Restore data")) }, leadingIcon = { Icon(Icons.Filled.Download, null) }, onClick = { menu = false; rs.launch(arrayOf("*/*")) })
-                        DropdownMenuItem(text = { Text(tr("Export payments (CSV)")) }, leadingIcon = { Icon(Icons.Filled.TableChart, null) }, onClick = { menu = false; csv.launch("TrackIt-payments.csv") })
-                        DropdownMenuItem(text = { Text(tr("Notification filters")) }, leadingIcon = { Icon(Icons.Filled.FilterList, null) }, onClick = { menu = false; filters = true })
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text(tr("Due reminders")) }, leadingIcon = { Icon(Icons.Filled.Alarm, null) }, trailingIcon = { if (Store.remindOn.value) Icon(Icons.Filled.Check, "On") }, onClick = { Store.setRemind(!Store.remindOn.value) })
-                        HorizontalDivider()
-                        listOf(Triple("SYSTEM", "Theme: System", Icons.Filled.SettingsBrightness), Triple("LIGHT", "Theme: Light", Icons.Filled.LightMode), Triple("DARK", "Theme: Dark", Icons.Filled.DarkMode)).forEach { (k, l, ic) ->
-                            DropdownMenuItem(text = { Text(l) }, leadingIcon = { Icon(ic, null) }, trailingIcon = { if (Store.theme.value == k) Icon(Icons.Filled.Check, "Selected") }, onClick = { menu = false; Store.setTheme(k) })
-                        }
-                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Surface(onClick = {
