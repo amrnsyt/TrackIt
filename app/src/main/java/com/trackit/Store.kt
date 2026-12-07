@@ -264,6 +264,7 @@ object Store {
         bHidden.clear(); bHidden.addAll((s.getString("bhid", "") ?: "").split(",").filter { it in allMods })
         cmpPeriod.value = s.getString("cmpP", "M") ?: "M"
         cmpCats.clear(); cmpCats.addAll((s.getString("cmpC", "") ?: "").split("|").filter { it.isNotBlank() })
+        if (cmpCats.isEmpty()) cmpCats.add("Total")
     }
     private fun saveUi() {
         sp().edit().putString("bord", bOrder.joinToString(",")).putString("bhid", bHidden.joinToString(",")).putString("cmpP", cmpPeriod.value).putString("cmpC", cmpCats.joinToString("|")).apply()

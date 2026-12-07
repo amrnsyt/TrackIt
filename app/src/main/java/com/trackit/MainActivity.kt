@@ -52,6 +52,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.delay
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.focus.FocusRequester
@@ -435,36 +438,7 @@ fun Budgets(onEdit: (Category) -> Unit, onNew: () -> Unit) {
                 }
                 "compare" -> item(key = "m_compare") { CompareCard() }
                 "trend" -> item(key = "m_trend") { TrendCard() }
-                "cats" -> {
-        if (Store.cats.isEmpty()) item { EmptyState(Icons.Filled.PieChart, "No categories", "Create a category to group payments and set a budget.") }
-        items(Store.cats.toList(), key = { it.name }) { c ->
-            val v = Store.spent(c)
-            Card(modifier = Modifier.fillMaxWidth().enter(Store.cats.indexOf(c) + 2).animateItem(), shape = MaterialTheme.shapes.large, onClick = { onEdit(c) },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        CatAvatar(c.name)
-                        Column(Modifier.weight(1f)) {
-                            Text(c.name, style = MaterialTheme.typography.titleMedium)
-                            Text(periodLabel(c), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (c.budget > 0) {
-                        BudgetBar(v, c.budget)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${rm(v)} of ${rm(c.budget)}", style = MaterialTheme.typography.bodyMedium)
-                            Text(statusText(v, c.budget), style = MaterialTheme.typography.labelLarge,
-                                color = if (v > c.budget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary)
-                        }
-                    } else Text("${rm(v)} spent · no budget set", style = MaterialTheme.typography.bodyMedium)
-                    val lk = Store.items.filter { it.catName == c.name }
-                    if (lk.isNotEmpty()) Text(tr("Commitments: ") + lk.joinToString { it.name + if (it.paid) " ✓" else "" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                    if (c.keywords.isNotBlank()) Text(c.keywords, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-                }
+                "cats" -> item(key = "m_cats") { CategoryListCard(onEdit) }
             }
         }
         item { Spacer(Modifier.height(6.dp)); PrimaryButton("Create a new category") { onNew() } }
@@ -474,28 +448,98 @@ fun Budgets(onEdit: (Category) -> Unit, onNew: () -> Unit) {
 
 @Composable
 fun History() {
+    var tab by rememberSaveable { mutableStateOf("ALL") }
+    val groups = Store.snaps.groupBy { it.start to it.end }.toList().sortedByDescending { it.first.second }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp)) {
         if (Store.snaps.isEmpty() && Store.csnaps.isEmpty()) item { EmptyState(Icons.Filled.History, "Nothing here yet", "When a budget period ends, its summary is saved here automatically.") }
-        items(Store.csnaps.toList(), key = { it.id }) { c -> CycleSnapCard(c) }
-        items(Store.snaps.toList(), key = { it.id }) { s ->
-            Card(Modifier.fillMaxWidth().animateItem(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        CatAvatar(s.category)
-                        Column(Modifier.weight(1f)) {
-                            Text(s.category, style = MaterialTheme.typography.titleMedium)
-                            Text(fmtDate(s.start) + " – " + fmtDate(s.end - 1), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (s.budget > 0) {
-                            val over = s.spent > s.budget
-                            Pill(if (over) "Over budget" else "On track", if (over) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                if (over) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
+        else {
+            item(key = "h_tabs") { SegmentedControl(listOf("ALL" to "All", "CYCLES" to "Salary cycles", "CATS" to "Categories"), tab) { tab = it } }
+            if (tab != "CATS" && Store.csnaps.isNotEmpty()) {
+                item(key = "h_c") { SectionLabel("Salary cycles") }
+                items(Store.csnaps.toList(), key = { it.id }) { c -> CycleSnapCard(c) }
+            }
+            if (tab != "CYCLES" && groups.isNotEmpty()) {
+                item(key = "h_p") { SectionLabel("Category periods") }
+                items(groups, key = { "${it.first.first}-${it.first.second}" }) { (k, list) -> PeriodGroupCard(k.first, k.second, list) }
+            }
+        }
+    }
+}
+
+@Composable
+fun PeriodGroupCard(start: Long, end: Long, list: List<Snap>) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var all by rememberSaveable(start, end) { mutableStateOf(false) }
+    val sorted = list.sortedByDescending { it.spent }
+    val shown = if (all) sorted else sorted.take(4)
+    val over = list.count { it.budget > 0 && it.spent > it.budget }
+    val budgeted = list.count { it.budget > 0 }
+    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(fmtDate(start) + " – " + fmtDate(end - 1), style = MaterialTheme.typography.titleMedium)
+                    Text("${list.size} ${tr("categories")} · ${rm(list.sumOf { it.spent })}", style = MaterialTheme.typography.bodySmall, color = muted)
+                }
+                if (budgeted > 0) Pill(if (over > 0) "$over ${tr("over budget")}" else tr("Within budget"),
+                    if (over > 0) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                    if (over > 0) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            shown.forEachIndexed { i, s ->
+                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CatAvatar(s.category, 32.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(s.category, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (s.budget > 0) BudgetBar(s.spent, s.budget)
                     }
-                    if (s.budget > 0) { BudgetBar(s.spent, s.budget); Text("${rm(s.spent)} of ${rm(s.budget)} · ${statusText(s.spent, s.budget)}", style = MaterialTheme.typography.bodyMedium) }
-                    else Text("${rm(s.spent)} spent", style = MaterialTheme.typography.bodyMedium)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(rm(s.spent), fontWeight = FontWeight.SemiBold, color = if (s.budget > 0 && s.spent > s.budget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                        if (s.budget > 0) Text("${tr("of")} ${rm(s.budget)}", style = MaterialTheme.typography.labelSmall, color = muted)
+                    }
                 }
             }
+            if (sorted.size > 4) TextButton({ all = !all }, Modifier.fillMaxWidth()) { Text(if (all) tr("Show less") else "${tr("Show all")} ${sorted.size}") }
+        }
+    }
+}
+
+@Composable
+fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(tr(label), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun CycleSnapCard(c: CSnap) {
+    val left = c.salary + c.carryIn + c.income - c.committed - c.spent
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Savings, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(tr("Salary cycle"), style = MaterialTheme.typography.titleMedium)
+                    Text(fmtDate(c.start) + " – " + fmtDate(c.end - 1), style = MaterialTheme.typography.bodySmall, color = muted)
+                }
+                Pill(if (left >= 0) "Saved ${rm(left)}" else "Over ${rm(-left)}",
+                    if (left >= 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+                    if (left >= 0) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer)
+            }
+            BudgetBar(c.committed + c.spent, c.salary + c.carryIn + c.income)
+            Row(Modifier.fillMaxWidth()) {
+                StatCell("Salary", rm(c.salary), Modifier.weight(1f))
+                StatCell("Spent", rm(c.spent), Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth()) {
+                StatCell("Unpaid commitments", rm(c.committed), Modifier.weight(1f))
+                StatCell(if (c.income > 0) "Income" else "Carried in", if (c.income > 0) "+" + rm(c.income) else rm(c.carryIn), Modifier.weight(1f))
+            }
+            if (c.carryOut != 0.0) Text("${tr("Carried to next cycle")} " + (if (c.carryOut > 0) "+" else "−") + rm(Math.abs(c.carryOut)), style = MaterialTheme.typography.bodySmall, color = muted)
         }
     }
 }
@@ -788,31 +832,6 @@ fun TrendCard() {
                 if (monthly && prev > 0) "This month ${rm(cur)} · ${Math.abs(((cur - prev) / prev * 100).toInt())}% ${if (cur >= prev) "more" else "less"} than last month"
                 else if (monthly) "This month ${rm(cur)}" else "Today ${rm(cur)} · yesterday ${rm(prev)}",
                 style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
-fun CycleSnapCard(c: CSnap) {
-    val left = c.salary + c.carryIn + c.income - c.committed - c.spent
-    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Savings, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(tr("Salary cycle"), style = MaterialTheme.typography.titleMedium)
-                    Text(fmtDate(c.start) + " – " + fmtDate(c.end - 1), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Pill(if (left >= 0) "Saved ${rm(left)}" else "Over ${rm(-left)}",
-                    if (left >= 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
-                    if (left >= 0) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer)
-            }
-            BudgetBar(c.committed + c.spent, c.salary + c.carryIn + c.income)
-            if (c.carryIn != 0.0) Text(tr("Carried in ") + (if (c.carryIn > 0) "+" else "−") + rm(Math.abs(c.carryIn)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (c.carryOut != 0.0) Text(tr("Carried to next cycle ") + (if (c.carryOut > 0) "+" else "−") + rm(Math.abs(c.carryOut)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Salary ${rm(c.salary)}" + (if (c.income > 0) " + ${rm(c.income)} income" else "") + " · spent ${rm(c.spent)} · unpaid commitments ${rm(c.committed)}", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -1668,54 +1687,167 @@ fun CmpBar(frac: Float, color: Color, w: androidx.compose.ui.unit.Dp) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CompareCard() {
     val period = Store.cmpPeriod.value
     val chosen = Store.cmpCats.toList().filter { it == "Total" || Store.cats.any { c -> c.name == it } }.ifEmpty { listOf("Total") }
     val data = compareData(period, chosen)
     val max = (data.maxOfOrNull { it.second.maxOrNull() ?: 0.0 } ?: 0.0).coerceAtLeast(1.0)
-    var more by rememberSaveable { mutableStateOf(false) }
-    val usage = Store.cats.map { it.name }.sortedByDescending { n -> Store.txns.count { it.category == n } }
-    val names = (listOf("Total") + (if (more) usage else usage.take(8)) + chosen).distinct()
+    var pick by rememberSaveable { mutableStateOf(false) }
     val primary = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val grid = MaterialTheme.colorScheme.outlineVariant
     val barW = when (chosen.size) { 1 -> 26.dp; 2 -> 16.dp; else -> 11.dp }
     val labels = when (period) { "D" -> "today" to "yesterday"; "Y" -> "this year" to "last year"; else -> "this month" to "last month" }
     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("Compare categories"), style = MaterialTheme.typography.titleMedium)
-            Text(tr("Pick up to 3 categories and a period."), style = MaterialTheme.typography.bodySmall, color = muted)
-            Chips(listOf("D" to "Day", "M" to "Month", "Y" to "Year"), period) { Store.setCmpPeriod(it) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                names.forEach { n -> FilterChip(selected = n in chosen, onClick = { Store.toggleCmp(n) }, label = { Text(n) }) }
-                if (!more && usage.size > 8) AssistChip({ more = true }, { Text(tr("More…")) })
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column {
+                Text(tr("Compare categories"), style = MaterialTheme.typography.titleMedium)
+                Text(tr("Up to 3 categories over time"), style = MaterialTheme.typography.bodySmall, color = muted)
             }
-            chosen.forEachIndexed { k, n ->
-                val cur = data.last().second[k]
-                val prev = data[data.size - 2].second[k]
-                val diff = if (prev > 0) ((cur - prev) / prev * 100).toInt() else null
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(cmpColor(n, primary)))
-                    Column(Modifier.weight(1f)) {
-                        Text(n, fontWeight = FontWeight.SemiBold)
-                        Text("${labels.first} ${rm(cur)} · ${labels.second} ${rm(prev)}", style = MaterialTheme.typography.bodySmall, color = muted)
-                    }
-                    if (diff != null) Pill((if (diff >= 0) "+" else "") + diff + "%",
-                        if (diff > 0) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                        if (diff > 0) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer)
+            SegmentedControl(listOf("D" to "Day", "M" to "Month", "Y" to "Year"), period) { Store.setCmpPeriod(it) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                chosen.forEach { n ->
+                    InputChip(selected = true, onClick = { Store.toggleCmp(n) }, label = { Text(n) },
+                        leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(cmpColor(n, primary))) },
+                        trailingIcon = { if (chosen.size > 1) Icon(Icons.Filled.Close, "Remove $n", Modifier.size(16.dp)) })
                 }
+                if (chosen.size < 3) AssistChip(onClick = { pick = true }, label = { Text(tr("Add category")) }, leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(16.dp)) })
             }
-            Row(Modifier.fillMaxWidth().semantics { contentDescription = "Comparison chart: " + chosen.joinToString() + ". " + data.joinToString("; ") { (l, v) -> l + " " + v.joinToString(", ") { rm(it) } } }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-                data.forEach { (label, vals) ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
-                            vals.forEachIndexed { k, v -> CmpBar((v / max).toFloat(), cmpColor(chosen[k], primary), barW) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                chosen.forEachIndexed { k, n ->
+                    val cur = data.last().second[k]
+                    val prev = data[data.size - 2].second[k]
+                    val diff = if (prev > 0) ((cur - prev) / prev * 100).toInt() else null
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(cmpColor(n, primary)))
+                        Column(Modifier.weight(1f)) {
+                            Text(n, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${tr("vs")} ${tr(labels.second)} ${rm(prev)}", style = MaterialTheme.typography.bodySmall, color = muted)
                         }
-                        Text(label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall)
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(rm(cur), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (diff != null) Pill((if (diff >= 0) "+" else "") + diff + "%",
+                                if (diff > 0) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                if (diff > 0) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
                     }
                 }
             }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${tr("Peak")} ${rm(max)}", style = MaterialTheme.typography.labelSmall, color = muted)
+                Row(Modifier.fillMaxWidth().drawBehind {
+                    val h = 130.dp.toPx()
+                    for (f in listOf(0f, 0.5f, 1f)) drawLine(grid, Offset(0f, h * f), Offset(size.width, h * f), strokeWidth = 1.dp.toPx())
+                }.semantics { contentDescription = "Comparison chart: " + chosen.joinToString() + ". " + data.joinToString("; ") { (l, v) -> l + " " + v.joinToString(", ") { rm(it) } } },
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                    data.forEachIndexed { idx, (label, vals) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+                                vals.forEachIndexed { k, v -> CmpBar((v / max).toFloat(), cmpColor(chosen[k], primary), barW) }
+                            }
+                            Text(label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (idx == data.lastIndex) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (pick) ComparePicker { pick = false }
+}
+
+@Composable
+fun ComparePicker(close: () -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val chosen = Store.cmpCats.toList().ifEmpty { listOf("Total") }
+    val usage = Store.cats.map { it.name }.sortedByDescending { n -> Store.txns.count { it.category == n } }
+    val all = (listOf("Total") + usage).filter { q.isBlank() || it.contains(q.trim(), true) }
+    val primary = MaterialTheme.colorScheme.primary
+    Sheet("Choose categories", close, true) {
+        Text(tr("Pick up to 3. Tap again to remove."), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), placeholder = { Text(tr("Search categories")) }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+            singleLine = true, shape = RoundedCornerShape(28.dp))
+        all.forEach { n ->
+            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { Store.toggleCmp(n) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(n in chosen, { Store.toggleCmp(n) })
+                Box(Modifier.size(10.dp).clip(CircleShape).background(cmpColor(n, primary)))
+                Spacer(Modifier.width(10.dp))
+                Text(n, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        PrimaryButton("Done") { close() }
+    }
+}
+
+@Composable
+fun SegmentedControl(options: List<Pair<String, String>>, selected: String, onSel: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(4.dp)) {
+        options.forEach { (k, l) ->
+            val sel = selected == k
+            Surface(onClick = { onSel(k) }, shape = CircleShape, modifier = Modifier.weight(1f),
+                color = if (sel) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent) {
+                Text(tr(l), Modifier.fillMaxWidth().padding(vertical = 10.dp), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelLarge, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+            }
+        }
+    }
+}
+
+@Composable
+fun CategoryListCard(onEdit: (Category) -> Unit) {
+    var sort by rememberSaveable { mutableStateOf("SPEND") }
+    var menu by remember { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val rows = Store.cats.map { it to Store.spent(it) }
+    val sorted = when (sort) {
+        "NAME" -> rows.sortedBy { it.first.name.lowercase() }
+        "USED" -> rows.sortedByDescending { if (it.first.budget > 0) it.second / it.first.budget else -1.0 }
+        else -> rows.sortedByDescending { it.second }
+    }
+    val opts = listOf("SPEND" to "Spending", "USED" to "Budget used", "NAME" to "A–Z")
+    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(bottom = 8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text(tr("Categories"), style = MaterialTheme.typography.titleMedium)
+                    Text("${Store.cats.size}", style = MaterialTheme.typography.bodySmall, color = muted)
+                }
+                Box {
+                    TextButton({ menu = true }) {
+                        Icon(Icons.Filled.SwapVert, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(opts.first { it.first == sort }.second)
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        opts.forEach { (k, l) -> DropdownMenuItem(text = { Text(tr(l)) }, onClick = { sort = k; menu = false }) }
+                    }
+                }
+            }
+            if (Store.cats.isEmpty()) EmptyState(Icons.Filled.PieChart, "No categories", "Create a category to group payments and set a budget.")
+            sorted.forEachIndexed { i, (c, v) ->
+                if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                CategoryRow(c, v) { onEdit(c) }
+            }
+        }
+    }
+}
+
+@Composable
+fun CategoryRow(c: Category, v: Double, onClick: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val over = c.budget > 0 && v > c.budget
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        CatAvatar(c.name, 40.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(c.name, Modifier.weight(1f, fill = false), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tr(" · ") + periodLabel(c), style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1)
+            }
+            if (c.budget > 0) BudgetBar(v, c.budget) else Text(tr("No budget set"), style = MaterialTheme.typography.bodySmall, color = muted)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(rm(v), fontWeight = FontWeight.Bold, color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            if (c.budget > 0) Text(statusText(v, c.budget), style = MaterialTheme.typography.labelSmall, color = if (over) MaterialTheme.colorScheme.error else muted)
         }
     }
 }
