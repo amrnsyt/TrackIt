@@ -54,14 +54,193 @@ object Store {
     fun setLang(v: String) { lang.value = v; sp().edit().putString("lang", v).apply() }
     fun finishOnboarding() { onboarded.value = true; sp().edit().putBoolean("onb", true).apply() }
     private fun autoFile() = java.io.File(ctx.filesDir, "auto-backup.json")
-    fun saveAutoBackup() { runCatching { autoFile().writeText(backup()) } }
-    fun hasAutoBackup(): Boolean = ready && autoFile().exists()
-    fun restoreAutoBackup(): Boolean = runCatching { restore(autoFile().readText()) }.isSuccess
-    fun summarize(json: String): String? = try {
-        val o = JSONObject(json)
-        val n = o.getJSONArray("txns").length(); val c = o.getJSONArray("cats").length()
-        if (isMs()) "$n pembayaran, $c kategori." else "$n payments, $c categories."
-    } catch (e: Exception) { null }
+    private fun autoPreviousFile() = java.io.File(ctx.filesDir, "auto-backup.json.prev")
+
+    @Synchronized fun saveAutoBackup(): Boolean {
+        val target = autoFile()
+        val temp = java.io.File(ctx.filesDir, "auto-backup.json.tmp")
+        val previous = autoPreviousFile()
+        return try {
+            val backupJson = backup()
+            require(validatedBackup(backupJson) != null) {
+                "Generated safety copy failed validation"
+            }
+            if (temp.exists()) temp.delete()
+            java.io.FileOutputStream(temp).use { stream ->
+                stream.write(backupJson.toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            if (target.exists()) {
+                if (previous.exists() && !previous.delete()) {
+                    throw IllegalStateException("Could not replace previous safety copy")
+                }
+                if (!target.renameTo(previous)) {
+                    throw IllegalStateException("Could not preserve previous safety copy")
+                }
+            }
+            if (!temp.renameTo(target)) {
+                if (previous.exists()) previous.renameTo(target)
+                throw IllegalStateException("Could not finalize safety copy")
+            }
+            if (previous.exists()) previous.delete()
+            true
+        } catch (_: Exception) {
+            if (temp.exists()) temp.delete()
+            if (!target.exists() && previous.exists()) previous.renameTo(target)
+            false
+        }
+    }
+
+    fun hasAutoBackup(): Boolean = ready && (autoFile().exists() || autoPreviousFile().exists())
+
+    fun restoreAutoBackup(): Boolean {
+        val candidates = listOf(autoFile(), autoPreviousFile()).filter { it.exists() }
+        for (source in candidates) {
+            val restored = runCatching {
+                val json = source.readText(Charsets.UTF_8)
+                require(validatedBackup(json) != null) { "Invalid safety copy" }
+                restore(json)
+            }.isSuccess
+            if (restored) return true
+        }
+        return false
+    }
+
+    private fun validatedBackup(json: String): JSONObject? = runCatching {
+        val root = JSONObject(json)
+        require(root.optString("app") == "TrackIt") { "Not a TrackIt backup" }
+
+        fun text(obj: JSONObject, key: String) {
+            val value = obj.opt(key)
+            require(value is String && value.isNotBlank()) { "Invalid $key" }
+        }
+        fun number(obj: JSONObject, key: String, minimum: Double? = null): Double {
+            val value = obj.opt(key)
+            require(value is Number) { "Invalid $key" }
+            val result = value.toDouble()
+            require(result.isFinite()) { "Invalid $key" }
+            if (minimum != null) require(result >= minimum) { "Invalid $key" }
+            return result
+        }
+        fun optionalNumber(obj: JSONObject, key: String, minimum: Double? = null) {
+            if (obj.has(key) && !obj.isNull(key)) number(obj, key, minimum)
+        }
+        fun array(name: String, required: Boolean = false): JSONArray {
+            val value = root.opt(name)
+            if (value == null) {
+                require(!required) { "Missing $name" }
+                return JSONArray()
+            }
+            require(value is JSONArray) { "Invalid $name" }
+            return value
+        }
+        fun records(name: String, required: Boolean = false, check: (JSONObject) -> Unit) {
+            val values = array(name, required)
+            for (i in 0 until values.length()) {
+                val item = values.opt(i)
+                require(item is JSONObject) { "Invalid $name record" }
+                check(item)
+            }
+        }
+
+        records("cats", true) { item ->
+            text(item, "n")
+            require(item.opt("k") is String) { "Invalid category keywords" }
+            optionalNumber(item, "b", 0.0)
+            require(item.optString("p", "MONTHLY") in setOf("DAILY", "WEEKLY", "MONTHLY", "YEARLY", "CYCLE"))
+            require(item.optInt("d", 1) in 1..31)
+            optionalNumber(item, "s", 0.0)
+        }
+        records("txns", true) { item ->
+            text(item, "i")
+            require(item.opt("m") is String) { "Invalid merchant" }
+            text(item, "c")
+            number(item, "a", 0.0); number(item, "t")
+            item.optString("sp", "").takeIf { it.isNotBlank() }?.let { split ->
+                val parts = JSONArray(split)
+                for (j in 0 until parts.length()) {
+                    val part = parts.getJSONArray(j)
+                    require(part.length() == 2 && part.get(0) is String)
+                    require(part.get(1) is Number && part.getDouble(1).isFinite() && part.getDouble(1) >= 0.0)
+                }
+            }
+        }
+        records("snaps") { item ->
+            text(item, "i"); text(item, "c")
+            number(item, "s"); number(item, "e")
+            number(item, "b", 0.0); number(item, "a", 0.0)
+        }
+        records("tpl") { item ->
+            text(item, "i"); text(item, "n")
+            number(item, "a", 0.0); require(item.optInt("d", -1) in 0..31)
+        }
+        records("items") { item ->
+            text(item, "i"); text(item, "n")
+            number(item, "a", 0.0); require(item.optInt("d", -1) in 0..31)
+            optionalNumber(item, "pp", 0.0); optionalNumber(item, "rc", 0.0)
+        }
+        records("csnaps") { item ->
+            text(item, "i")
+            number(item, "s"); number(item, "e")
+            number(item, "y", 0.0); number(item, "c", 0.0); number(item, "x", 0.0)
+            optionalNumber(item, "n", 0.0); optionalNumber(item, "ci", 0.0); optionalNumber(item, "co", 0.0)
+        }
+        records("debts") { item ->
+            text(item, "i"); text(item, "n")
+            number(item, "t", 0.0); number(item, "b", 0.0); number(item, "m", 0.0)
+            require(item.optInt("d", -1) in 0..31)
+            optionalNumber(item, "f", 0.0); require(item.optInt("k", 0) >= 0)
+        }
+        records("dlogs") { item ->
+            text(item, "d"); text(item, "i")
+            number(item, "t"); number(item, "a", 0.0)
+        }
+        records("links") { item ->
+            text(item, "t"); text(item, "i"); number(item, "a", 0.0)
+        }
+        records("rcvs") { item ->
+            text(item, "i"); text(item, "t"); number(item, "a", 0.0)
+        }
+
+        val memory = root.opt("mem")
+        if (memory != null) {
+            require(memory is JSONObject)
+            val keys = memory.keys()
+            while (keys.hasNext()) {
+                val merchant = memory.getJSONObject(keys.next())
+                val categories = merchant.keys()
+                while (categories.hasNext()) {
+                    val weight = merchant.get(categories.next())
+                    require(weight is Number && weight.toDouble().isFinite() &&
+                        weight.toDouble() >= 0.0 && weight.toDouble() % 1.0 == 0.0)
+                }
+            }
+        }
+
+        records("rules") { item ->
+            text(item, "i"); text(item, "k")
+            val mode = item.optString("m")
+            require(mode == "IGNORE" || mode == "ONLY")
+            require(item.opt("p") is String)
+        }
+
+        val cycleValue = root.opt("cyc")
+        require(cycleValue == null || cycleValue is String) { "Invalid cycle" }
+        val cycleText = cycleValue as? String ?: ""
+        if (cycleText.isNotBlank()) {
+            val cycle = JSONObject(cycleText)
+            number(cycle, "s"); number(cycle, "y", 0.0)
+            optionalNumber(cycle, "x", 0.0); optionalNumber(cycle, "c", 0.0)
+        }
+        root
+    }.getOrNull()
+
+    fun summarize(json: String): String? {
+        val backup = validatedBackup(json) ?: return null
+        val n = backup.getJSONArray("txns").length()
+        val c = backup.getJSONArray("cats").length()
+        return if (isMs()) "$n pembayaran, $c kategori." else "$n payments, $c categories."
+    }
     val bOrder = mutableStateListOf("donut", "compare", "trend", "cats")
     val bHidden = mutableStateListOf<String>()
     val cmpPeriod = mutableStateOf("M")
@@ -156,12 +335,49 @@ object Store {
     }
 
     fun restore(json: String) {
-        val o = JSONObject(json)
-        val c = o.getJSONArray("cats"); val t = o.getJSONArray("txns"); val h = o.optJSONArray("snaps") ?: JSONArray()
-        sp().edit().putString("cats", c.toString()).putString("txns", t.toString()).putString("snaps", h.toString())
-            .putString("tpl", (o.optJSONArray("tpl") ?: JSONArray()).toString()).putString("items", (o.optJSONArray("items") ?: JSONArray()).toString())
-            .putString("csnaps", (o.optJSONArray("csnaps") ?: JSONArray()).toString()).putString("cyc", o.optString("cyc", "")).putString("debts", (o.optJSONArray("debts") ?: JSONArray()).toString()).putString("dlogs", (o.optJSONArray("dlogs") ?: JSONArray()).toString()).putString("mem", (o.optJSONObject("mem") ?: JSONObject()).toString()).putString("rules", (o.optJSONArray("rules") ?: JSONArray(sp().getString("rules", "[]"))).toString()).putString("links", (o.optJSONArray("links") ?: JSONArray()).toString()).putString("rcvs", (o.optJSONArray("rcvs") ?: JSONArray()).toString()).apply()
-        load(); rollover(); loadRules()
+        val backup = validatedBackup(json)
+            ?: throw IllegalArgumentException("Invalid or damaged TrackIt backup")
+
+        val preferences = sp()
+        val keys = listOf(
+            "cats", "txns", "snaps", "tpl", "items", "csnaps", "cyc",
+            "debts", "dlogs", "mem", "rules", "links", "rcvs"
+        )
+        val previousValues = keys.associateWith { preferences.getString(it, null) }
+
+        val editor = preferences.edit()
+            .putString("cats", backup.getJSONArray("cats").toString())
+            .putString("txns", backup.getJSONArray("txns").toString())
+            .putString("snaps", (backup.optJSONArray("snaps") ?: JSONArray()).toString())
+            .putString("tpl", (backup.optJSONArray("tpl") ?: JSONArray()).toString())
+            .putString("items", (backup.optJSONArray("items") ?: JSONArray()).toString())
+            .putString("csnaps", (backup.optJSONArray("csnaps") ?: JSONArray()).toString())
+            .putString("cyc", backup.optString("cyc", ""))
+            .putString("debts", (backup.optJSONArray("debts") ?: JSONArray()).toString())
+            .putString("dlogs", (backup.optJSONArray("dlogs") ?: JSONArray()).toString())
+            .putString("mem", (backup.optJSONObject("mem") ?: JSONObject()).toString())
+            .putString("rules", (backup.optJSONArray("rules")
+                ?: JSONArray(preferences.getString("rules", "[]"))).toString())
+            .putString("links", (backup.optJSONArray("links") ?: JSONArray()).toString())
+            .putString("rcvs", (backup.optJSONArray("rcvs") ?: JSONArray()).toString())
+
+        if (!editor.commit()) throw IllegalStateException("Could not save restored data")
+
+        try {
+            load()
+            rollover()
+            loadRules()
+        } catch (failure: Exception) {
+            val rollback = preferences.edit()
+            previousValues.forEach { (key, value) ->
+                if (value == null) rollback.remove(key) else rollback.putString(key, value)
+            }
+            if (!rollback.commit()) {
+                throw IllegalStateException("Restore failed and previous data could not be rolled back", failure)
+            }
+            runCatching { load(); rollover(); loadRules() }
+            throw failure
+        }
     }
 
     private fun save() {

@@ -278,7 +278,14 @@ fun App() {
         { settings = false; filters = true }, { settings = false; go(4) }, { confirmUndo = true })
     pendingRestore?.let { txt ->
         ConfirmDialog("Replace all data?", (Store.summarize(txt) ?: "") + " " + tr("Your current data is saved first, so you can undo this from Settings."), "Restore",
-            { Store.saveAutoBackup(); say(if (runCatching { Store.restore(txt) }.isSuccess) "Data restored" else "Restore failed"); pendingRestore = null }, { pendingRestore = null })
+            {
+                if (Store.saveAutoBackup()) {
+                    say(if (runCatching { Store.restore(txt) }.isSuccess) "Data restored" else "Restore failed")
+                } else {
+                    say("Could not create safety copy; restore cancelled")
+                }
+                pendingRestore = null
+            }, { pendingRestore = null })
     }
     if (confirmUndo) ConfirmDialog("Undo last restore?", "Your data from before the last restore will be brought back.", "Undo restore",
         { say(if (Store.restoreAutoBackup()) "Previous data restored" else "No safety copy found"); confirmUndo = false; settings = false }, { confirmUndo = false })
