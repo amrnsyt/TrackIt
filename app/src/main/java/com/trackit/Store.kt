@@ -283,7 +283,14 @@ object Store {
     }
     private fun refreshWidget() { try { BalanceWidget.refresh(ctx) } catch (_: Exception) { } }
     fun exportCsv(): String {
-        fun q(x: String) = "\"" + x.replace("\"", "\"\"") + "\""
+        // Quote CSV fields and neutralize spreadsheet formulas in imported/user text.
+        // The apostrophe is added only when the first non-whitespace character is
+        // a formula trigger; ordinary values are exported unchanged.
+        fun q(x: String): String {
+            val formulaStart = x.trimStart().firstOrNull()?.let { it == '=' || it == '+' || it == '-' || it == '@' } == true
+            val safe = if (formulaStart) "'$x" else x
+            return "\"" + safe.replace("\"", "\"\"") + "\""
+        }
         val f = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
         val sb = StringBuilder("Date,Merchant,Amount,Type,Category,Notes,Note\n")
         txns.sortedBy { it.time }.forEach { t ->
@@ -662,10 +669,34 @@ object Store {
         rollover()
         if (txns.any { it.id == t.id }) return null
         val pk = t.id.substringBefore(':')
+        // Compare normalized merchant names as well as amount and time. This avoids
+        // dropping two unrelated purchases from different apps just because their
+        // amounts happen to match.
+        fun merchantKey(value: String): String =
+            value.lowercase(java.util.Locale.ROOT).filter { it.isLetterOrDigit() }
+
+        val newMerchantKey = merchantKey(t.merchant)
         val i = txns.indexOfFirst { o ->
-            Math.abs(o.amount - t.amount) < 0.005 && o.income == t.income &&
-                (if (o.id.substringBefore(':') == pk) o.merchant == t.merchant && Math.abs(o.time - t.time) < 2 * 60 * 1000
-                else Math.abs(o.time - t.time) < 10 * 60 * 1000)
+            val sameAmount = Math.abs(o.amount - t.amount) < 0.005
+            val sameType = o.income == t.income
+            val oldMerchantKey = merchantKey(o.merchant)
+            val sameMerchant = newMerchantKey.isNotBlank() && oldMerchantKey == newMerchantKey
+            val closeInTime = Math.abs(o.time - t.time)
+
+            val sameSourceDuplicate =
+                o.id.substringBefore(':') == pk &&
+                    sameMerchant &&
+                    closeInTime < 2 * 60 * 1000
+
+            // Google Wallet may report the same card payment as the bank app.
+            // Only bridge those sources when the merchant also matches.
+            val walletDuplicate =
+                ((t.id.startsWith(WALLET) && !o.id.startsWith(WALLET)) ||
+                        (!t.id.startsWith(WALLET) && o.id.startsWith(WALLET))) &&
+                    sameMerchant &&
+                    closeInTime < 10 * 60 * 1000
+
+            sameAmount && sameType && (sameSourceDuplicate || walletDuplicate)
         }
         if (i >= 0) {
             val old = txns[i]
