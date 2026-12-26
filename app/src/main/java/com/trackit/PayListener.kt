@@ -10,11 +10,11 @@ import android.service.notification.StatusBarNotification
 
 class PayListener : NotificationListenerService() {
     private val amt = Regex(
-        "(?:RM|MYR)\\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)",
+        "(?:RM|MYR)\\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)",
         RegexOption.IGNORE_CASE
     )
     private val who = Regex(
-        "\\b(?:to|at)\\s+([^.\\n]+?)(?=\\.\\s|\\.$|\\s+REF|\\s+on\\s|\\s+with\\s|$)",
+        "\\b(?:to|at|from)\\s+([^.\\n]+?)(?=\\.\\s|\\.$|\\s+(?:REF|reference|on\\s|with\\s|using\\s|via\\s|card\\s|account\\s|balance\\b)|$)",
         RegexOption.IGNORE_CASE
     )
     private val incoming = Regex(
@@ -124,9 +124,14 @@ class PayListener : NotificationListenerService() {
 
         val amount = extractAmount(all) ?: return
         val wallet = sbn.packageName == "com.google.android.apps.walletnfcrel"
-        val merchant = (if (wallet) title else who.find(body)?.groupValues?.get(1)?.trim())
-            .let { if (it.isNullOrBlank()) title.ifBlank { sbn.packageName } else it }
-            .take(40)
+        val extractedParty = if (wallet) null else who.find(body)?.groupValues?.get(1)
+        val merchant = extractedParty
+            ?.replace(Regex("\\s+(?:REF|reference)\\b.*$", RegexOption.IGNORE_CASE), "")
+            ?.trim()
+            ?.trim(',', ';', ':', '-', ' ')
+            .takeUnless { it.isNullOrBlank() }
+            ?.take(40)
+            ?: title.ifBlank { sbn.packageName }.take(40)
         val isIncome = incoming.containsMatchIn(all)
 
         val txn = Store.addTxn(
