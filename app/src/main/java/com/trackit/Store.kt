@@ -853,8 +853,22 @@ object Store {
         if (mm[c] == 0) mm.remove(c)
         if (persist) saveMem()
     }
+    private fun recordCategoryCorrection(
+        oldMerchant: String,
+        newMerchant: String,
+        oldCategory: String,
+        newCategory: String
+    ) {
+        if (newCategory == "Uncategorized" || newCategory == "Income" ||
+            cats.none { it.name == newCategory }) return
+
+        learnMerchant(newMerchant, newCategory, 2)
+        if (oldCategory != "Uncategorized" && oldCategory != "Income") {
+            learnMerchant(oldMerchant, oldCategory, -1)
+        }
+    }
     fun history(m: String): List<Pair<String, Int>> = (mem[key(m)] ?: emptyMap<String, Int>()).toList().sortedByDescending { it.second }
-    fun alts(m: String): List<String> = history(m).drop(1).map { it.first }.take(2)
+    fun alts(m: String): List<String> = history(m).filter { h -> cats.any { it.name == h.first } }.drop(1).map { it.first }.take(2)
     fun uncertain(m: String): Boolean { val h = history(m); if (h.size < 2) return false; val tot = h.sumOf { it.second }; return tot > 0 && h[1].second.toDouble() / tot >= 0.3 }
     fun classifyFor(m: String, text: String): String = history(m).firstOrNull { h -> cats.any { it.name == h.first } }?.first ?: classify(text)
     fun topCats(n: Int): List<String> = cats.map { it.name }.sortedByDescending { c -> txns.count { it.category == c } }.take(n)
@@ -879,7 +893,19 @@ object Store {
         if (t.planId.isNotBlank()) clearPlan(t.planId)
         save()
     }
-    fun setCat(t: Txn, cat: String) { val i = txns.indexOf(t); if (i >= 0) { txns[i] = t.copy(category = cat); save() } }
+    fun setCat(t: Txn, cat: String) {
+        val i = txns.indexOfFirst { it.id == t.id }
+        if (i < 0) return
+        val old = txns[i]
+        if (old.category == cat) return
+
+        txns[i] = old.copy(category = cat)
+        if (!old.income) {
+            recordCategoryCorrection(old.merchant, old.merchant, old.category, cat)
+        }
+        save()
+        alert(cat)
+    }
     private const val WALLET = "com.google.android.apps.walletnfcrel"
     fun addTxn(t: Txn): Txn? {
         rollover()
@@ -927,14 +953,14 @@ object Store {
         return t
     }
     fun updateTxn(old: Txn, n: Txn) {
-        val i = txns.indexOf(old); if (i < 0) return
+        val i = txns.indexOfFirst { it.id == old.id }; if (i < 0) return
+        val current = txns[i]
         txns[i] = n
-        if (!n.income && n.category != old.category && n.category != "Uncategorized") {
-            learnMerchant(n.merchant, n.category, 2)
-            if (old.category != "Uncategorized") learnMerchant(old.merchant, old.category, -1)
+        if (!n.income && n.category != current.category) {
+            recordCategoryCorrection(current.merchant, n.merchant, current.category, n.category)
         }
         save()
-        if (old.id == lastPing) cancelPing()
+        if (current.id == lastPing) cancelPing()
         if (!n.income) alert(n.category)
     }
     private fun learn(cat: String, m: String) {
