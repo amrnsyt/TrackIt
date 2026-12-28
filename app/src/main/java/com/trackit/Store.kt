@@ -907,7 +907,13 @@ object Store {
         alert(cat)
     }
     private const val WALLET = "com.google.android.apps.walletnfcrel"
+
+    // Keep invalid or unidentified transactions out of persistent storage.
+    private fun isValidTxn(t: Txn): Boolean =
+        t.id.isNotBlank() && t.amount.isFinite() && t.amount > 0.0
+
     fun addTxn(t: Txn): Txn? {
+        if (!isValidTxn(t)) return null
         rollover()
         if (txns.any { it.id == t.id }) return null
         val pk = t.id.substringBefore(':')
@@ -955,13 +961,17 @@ object Store {
     fun updateTxn(old: Txn, n: Txn) {
         val i = txns.indexOfFirst { it.id == old.id }; if (i < 0) return
         val current = txns[i]
-        txns[i] = n
-        if (!n.income && n.category != current.category) {
-            recordCategoryCorrection(current.merchant, n.merchant, current.category, n.category)
+        // The ID is the stable key used by bill, debt and reimbursement links.
+        // Editing transaction details must never replace that identity.
+        val updated = n.copy(id = current.id)
+        if (!isValidTxn(updated)) return
+        txns[i] = updated
+        if (!updated.income && updated.category != current.category) {
+            recordCategoryCorrection(current.merchant, updated.merchant, current.category, updated.category)
         }
         save()
         if (current.id == lastPing) cancelPing()
-        if (!n.income) alert(n.category)
+        if (!updated.income) alert(updated.category)
     }
     private fun learn(cat: String, m: String) {
         val k = m.trim().lowercase()
@@ -973,7 +983,9 @@ object Store {
         reclassify()
     }
     fun addManual(t: Txn) {
+        if (!isValidTxn(t)) return
         rollover()
+        if (txns.any { it.id == t.id }) return
         val l = (txns + t).sortedByDescending { it.time }
         txns.clear(); txns.addAll(l); save()
         if (!t.income) alert(t.category)
