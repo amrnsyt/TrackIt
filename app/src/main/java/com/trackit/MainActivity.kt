@@ -186,7 +186,7 @@ fun App() {
         Store.delTxn(t)
         scope.launch {
             snack.currentSnackbarData?.dismiss()
-            if (snack.showSnackbar("Payment deleted", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) Store.addManual(t)
+            snack.showSnackbar("Payment deleted", duration = SnackbarDuration.Short)
         }
     }
     val bk = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -299,7 +299,17 @@ fun App() {
 
 @Composable
 fun DayChip(d: Long, selected: Boolean, has: Boolean, onClick: () -> Unit) {
-    Column(Modifier.clip(MaterialTheme.shapes.medium).bounceClick(onClick).padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier
+            .clip(MaterialTheme.shapes.medium)
+            .bounceClick(onClick)
+            .semantics {
+                contentDescription = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date(d)) +
+                    if (selected) ", selected" else ""
+            }
+            .padding(2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(SimpleDateFormat("EEE", Locale.getDefault()).format(Date(d)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(6.dp))
         Box(Modifier.size(40.dp).clip(CircleShape).background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow), contentAlignment = Alignment.Center) {
@@ -357,7 +367,21 @@ fun Activity(onDelete: (Txn) -> Unit, goBudgets: () -> Unit) {
                             Text(if (Store.hideBal.value) "RM ••••" else if (dl != null && cleft > 0) "${rm(cleft / dl)}/day" else rm(cleft), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                     }
-                    if (bTotal > 0) BudgetBar(bSpent, bTotal, color = MaterialTheme.colorScheme.onPrimaryContainer, track = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.15f))
+                    if (bTotal > 0) {
+                        BudgetBar(
+                            bSpent, bTotal,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            track = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.15f)
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(tr("Category budgets"), style = MaterialTheme.typography.labelSmall)
+                            Text("${rm(bSpent)} / ${rm(bTotal)}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Pill("${cycBase.size} payments", Color.White.copy(alpha = 0.55f), MaterialTheme.colorScheme.onPrimaryContainer)
                         if (needs > 0) Pill("$needs need a category", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
@@ -420,7 +444,12 @@ fun Budgets(onEdit: (Category) -> Unit, onNew: () -> Unit) {
         item {
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(rm(total), style = MaterialTheme.typography.displayMedium)
-                Text("spent across ${Store.cats.size} categories (each uses its own period)", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "Category spending across ${Store.cats.size} categories · each category uses its own reset period",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
+                )
             }
         }
         item(key = "m_arrange") {
@@ -570,12 +599,14 @@ fun EditTxnSheet(t: Txn, onDelete: (Txn) -> Unit, close: () -> Unit) {
     var fee by rememberSaveable(t.id) { mutableStateOf("") }
     var paidN by rememberSaveable(t.id) { mutableStateOf("0") }
     var more by rememberSaveable(t.id) { mutableStateOf(t.note.isNotBlank() || t.split.isNotBlank() || t.income || Store.linksOf(t.id).isNotEmpty()) }
+    var confirmDelete by rememberSaveable(t.id) { mutableStateOf(false) }
     val v = amt.replace(",", ".").toDoubleOrNull()
+    val validAmount = v != null && v.isFinite() && v > 0.0
     val sel = remember(t.id) { mutableStateMapOf<String, String>() }
     val linkedNow = Store.linksOf(t.id)
     val alloc = linkedNow.sumOf { it.amount } + sel.values.sumOf { it.replace(",", ".").toDoubleOrNull() ?: 0.0 }
     Sheet("Edit payment", close) {
-        Field(amt, { amt = it }, "Amount RM", KeyboardType.Decimal, if (v == null || v <= 0) "Enter a valid amount" else null)
+        Field(amt, { amt = it }, "Amount RM", KeyboardType.Decimal, if (!validAmount) tr("Enter a valid amount") else null)
         Field(mer, { mer = it }, "Merchant")
         if (!inc) {
             CategoryField(cat) { cat = it }
@@ -626,13 +657,28 @@ fun EditTxnSheet(t: Txn, onDelete: (Txn) -> Unit, close: () -> Unit) {
                 color = if (alloc > (v ?: t.amount) + 0.005) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         }
-        PrimaryButton("Save changes", v != null && v > 0 && alloc <= v + 0.005) {
+        PrimaryButton("Save changes", validAmount && alloc <= v!! + 0.005) {
             val u = t.copy(amount = v!!, merchant = mer.trim().ifBlank { t.merchant }, category = if (inc) "Income" else if (cat == "Income") "Uncategorized" else cat, income = inc, counted = cnt, split = if (cat != t.category || Math.abs(v!! - t.amount) > 0.004) "" else t.split, note = memo.trim())
             Store.updateTxn(t, u)
             Store.linkAll(u.id, sel.mapNotNull { (id, a) -> a.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0 }?.let { id to it } })
             close()
         }
-        TextButton({ close(); onDelete(t) }, Modifier.fillMaxWidth()) { Text(tr("Delete payment"), color = MaterialTheme.colorScheme.error) }
+        TextButton({ confirmDelete = true }, Modifier.fillMaxWidth()) {
+            Text(tr("Delete payment"), color = MaterialTheme.colorScheme.error)
+        }
+    }
+    if (confirmDelete) {
+        ConfirmDialog(
+            "Delete payment?",
+            "This payment and its linked records will be removed. This action cannot be undone.",
+            "Delete",
+            {
+                confirmDelete = false
+                close()
+                onDelete(t)
+            },
+            { confirmDelete = false }
+        )
     }
     if (splitOpen) SplitSheet(t) { splitOpen = false; close() }
 }
@@ -651,13 +697,17 @@ fun AddTxnSheet(close: () -> Unit) {
     var paidN by rememberSaveable { mutableStateOf("0") }
     var memo by rememberSaveable { mutableStateOf("") }
     val v = amt.replace(",", ".").toDoubleOrNull()
+    val validAmount = v != null && v.isFinite() && v > 0.0
     Sheet("Add payment", close) {
-        Field(amt, { amt = it }, "Amount RM", KeyboardType.Decimal)
-        Field(note, { note = it }, "Merchant")
+        Field(
+            amt, { amt = it }, "Amount RM", KeyboardType.Decimal,
+            if (amt.isNotBlank() && !validAmount) tr("Enter a finite amount greater than RM 0.00") else null
+        )
+        Field(note, { note = it }, "Merchant or description")
         NoteField(memo) { memo = it }
         CategoryField(cat) { cat = it }
         OutlinedButton({ pickDate = true }, Modifier.fillMaxWidth().height(52.dp)) { Icon(Icons.Filled.Event, null); Spacer(Modifier.width(8.dp)); Text(fmtDate(time)) }
-        PrimaryButton("Save payment", v != null && v > 0) {
+        PrimaryButton("Save payment", validAmount) {
             val tx = Txn("manual:${System.nanoTime()}", v!!, note.trim().ifBlank { "Manual" }, cat, time, note = memo.trim())
             Store.addManual(tx)
             close()

@@ -887,7 +887,9 @@ object Store {
     }
     fun delCat(c: Category) { cats.remove(c); save() }
     fun delTxn(t: Txn) {
-        txns.remove(t)
+        // Reverse bill-payment debt logs before removing the transaction.
+        dlogs.filter { it.itemId == "billtx:${t.id}" }.toList().forEach { undoPayment(it) }
+        txns.removeAll { it.id == t.id }
         linksOf(t.id).forEach { unlink(it) }
         val k = items.indexOfFirst { it.txnId == t.id && links.none { l -> l.itemId == it.id } }
         if (k >= 0) { payDebt(items[k], false); items[k] = items[k].copy(paid = false, txnId = ""); saveC() }
