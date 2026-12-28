@@ -24,7 +24,10 @@ class BalanceWidget : AppWidgetProvider() {
     override fun onReceive(c: Context, i: Intent) {
         if (i.action == ACTION_TOGGLE) {
             val id = i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
-            if (id != -1) {
+            val providerPackage = if (id != -1) {
+                AppWidgetManager.getInstance(c).getAppWidgetInfo(id)?.provider?.packageName
+            } else null
+            if (id != -1 && providerPackage == c.packageName) {
                 val p = c.getSharedPreferences("trackit_widget", Context.MODE_PRIVATE)
                 p.edit().putBoolean("hd$id", !p.getBoolean("hd$id", false)).apply()
                 Store.init(c)

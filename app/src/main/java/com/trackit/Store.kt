@@ -151,8 +151,10 @@ object Store {
             require(item.optInt("d", 1) in 1..31)
             optionalNumber(item, "s", 0.0)
         }
+        val transactionIds = HashSet<String>()
         records("txns", true) { item ->
             text(item, "i")
+            require(transactionIds.add(item.getString("i"))) { "Duplicate transaction ID" }
             require(item.opt("m") is String) { "Invalid merchant" }
             text(item, "c")
             number(item, "a", 0.0); number(item, "t")
@@ -909,13 +911,12 @@ object Store {
     private const val WALLET = "com.google.android.apps.walletnfcrel"
 
     // Keep invalid or unidentified transactions out of persistent storage.
-    private fun isValidTxn(t: Txn): Boolean =
-        t.id.isNotBlank() && t.amount.isFinite() && t.amount > 0.0
+    private fun isValidTxn(t: Txn): Boolean = TransactionRules.isValid(t)
 
     fun addTxn(t: Txn): Txn? {
         if (!isValidTxn(t)) return null
         rollover()
-        if (txns.any { it.id == t.id }) return null
+        if (TransactionRules.hasDuplicateId(txns, t.id)) return null
         val pk = t.id.substringBefore(':')
         // Compare normalized merchant names as well as amount and time. This avoids
         // dropping two unrelated purchases from different apps just because their
@@ -985,7 +986,7 @@ object Store {
     fun addManual(t: Txn) {
         if (!isValidTxn(t)) return
         rollover()
-        if (txns.any { it.id == t.id }) return
+        if (TransactionRules.hasDuplicateId(txns, t.id)) return
         val l = (txns + t).sortedByDescending { it.time }
         txns.clear(); txns.addAll(l); save()
         if (!t.income) alert(t.category)

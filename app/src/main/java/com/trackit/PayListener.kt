@@ -9,34 +9,6 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
 class PayListener : NotificationListenerService() {
-    private val amt = Regex(
-        "(?:RM|MYR)\\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)",
-        RegexOption.IGNORE_CASE
-    )
-    private val who = Regex(
-        "\\b(?:to|at|from)\\s+([^.\\n]+?)(?=\\.\\s|\\.$|\\s+(?:REF|reference|on\\s|with\\s|using\\s|via\\s|card\\s|account\\s|balance\\b)|$)",
-        RegexOption.IGNORE_CASE
-    )
-    private val incoming = Regex(
-        "\\b(received|credited|diterima|refund|cash ?in)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    private val hint = listOf(
-        "paid", "payment", "purchase", "spent", "debit", "transaction", "txn",
-        "charged", "paywave", "duitnow", "qr", "transfer", "received",
-        "credited", "diterima", "refund", "pembayaran"
-    )
-    private val balanceWords = Regex(
-        "\\b(balance|available|remaining|current|ledger|outstanding|statement|limit|baki)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    private val transactionWords = Regex(
-        "\\b(paid|payment|purchase|spent|debit|transaction|txn|charged|transfer|transferred|sent|received|credited|diterima|refund|cash ?in|pembayaran|amount)\\b",
-        RegexOption.IGNORE_CASE
-    )
-
-    private data class AmountCandidate(val value: Double, val score: Int, val index: Int)
-
     private fun notificationText(sbn: StatusBarNotification): Pair<String, String> {
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -65,46 +37,6 @@ class PayListener : NotificationListenerService() {
         return title to parts.joinToString("\n")
     }
 
-    private fun extractAmount(text: String): Double? {
-        val candidates = amt.findAll(text).mapNotNull { match ->
-            val value = match.groupValues[1].replace(",", "").toDoubleOrNull()
-                ?: return@mapNotNull null
-            if (!value.isFinite() || value <= 0.0) return@mapNotNull null
-
-            // Compare the most recent transaction/balance wording before this amount.
-            // A later "available balance" must not invalidate an earlier payment amount.
-            val prefix = text.substring(0, match.range.first)
-            val lastTransactionWord = transactionWords.findAll(prefix).lastOrNull()
-                ?.range?.last
-            val lastBalanceWord = balanceWords.findAll(prefix).lastOrNull()
-                ?.range?.last
-
-            if (lastBalanceWord != null &&
-                (lastTransactionWord == null || lastBalanceWord > lastTransactionWord)
-            ) {
-                return@mapNotNull null
-            }
-
-            // Score transaction wording near this amount. Use a bounded context so
-            // unrelated wording far earlier in a long notification has less influence.
-            val contextStart = (match.range.first - 100).coerceAtLeast(0)
-            val contextEnd = (match.range.last + 41).coerceAtMost(text.length)
-            val context = text.substring(contextStart, contextEnd)
-            val score = transactionWords.findAll(context).count() * 2
-
-            AmountCandidate(value, score, match.range.first)
-        }.toList()
-
-        // Require transaction-related evidence; on ties, choose the first amount.
-        return candidates
-            .filter { it.score > 0 }
-            .maxWithOrNull(
-                compareBy<AmountCandidate> { it.score }
-                    .thenBy { -it.index }
-            )
-            ?.value
-    }
-
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
         Store.init(applicationContext)
@@ -114,7 +46,7 @@ class PayListener : NotificationListenerService() {
         if (all.isBlank()) return
 
         Store.noteSeen(sbn.packageName)
-        if (hint.none { all.contains(it, ignoreCase = true) }) return
+        if (!NotificationParser.hasTransactionHint(all)) return
 
         val why = Store.filterReason(sbn.packageName, all)
         if (why != null) {
@@ -122,17 +54,10 @@ class PayListener : NotificationListenerService() {
             return
         }
 
-        val amount = extractAmount(all) ?: return
+        val amount = NotificationParser.extractAmount(all) ?: return
         val wallet = sbn.packageName == "com.google.android.apps.walletnfcrel"
-        val extractedParty = if (wallet) null else who.find(body)?.groupValues?.get(1)
-        val merchant = extractedParty
-            ?.replace(Regex("\\s+(?:REF|reference)\\b.*$", RegexOption.IGNORE_CASE), "")
-            ?.trim()
-            ?.trim(',', ';', ':', '-', ' ')
-            .takeUnless { it.isNullOrBlank() }
-            ?.take(40)
-            ?: title.ifBlank { sbn.packageName }.take(40)
-        val isIncome = incoming.containsMatchIn(all)
+        val merchant = NotificationParser.extractMerchant(title, body, sbn.packageName, wallet)
+        val isIncome = NotificationParser.isIncome(all)
 
         val txn = Store.addTxn(
             Txn(

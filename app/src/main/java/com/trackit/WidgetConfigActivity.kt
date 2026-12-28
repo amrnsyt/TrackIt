@@ -29,7 +29,10 @@ class WidgetConfigActivity : ComponentActivity() {
         enableEdgeToEdge()
         val id = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID) ?: AppWidgetManager.INVALID_APPWIDGET_ID
         setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
-        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) { finish(); return }
+        val widgetInfo = if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            AppWidgetManager.getInstance(this).getAppWidgetInfo(id)
+        } else null
+        if (widgetInfo?.provider?.packageName != packageName) { finish(); return }
         Store.init(this)
         val p = getSharedPreferences("trackit_widget", Context.MODE_PRIVATE)
         setContent {
