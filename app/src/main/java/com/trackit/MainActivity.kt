@@ -176,6 +176,7 @@ fun App() {
     var menu by rememberSaveable { mutableStateOf(false) }
     var addT by rememberSaveable { mutableStateOf(false) }
     var filters by rememberSaveable { mutableStateOf(false) }
+    var duplicateReview by rememberSaveable { mutableStateOf(false) }
     var catSheet by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Category?>(null) }
     fun say(m: String) { scope.launch { snack.showSnackbar(m) } }
@@ -274,8 +275,10 @@ fun App() {
     }
     if (addT) AddTxnSheet { addT = false }
     if (filters) FiltersSheet { filters = false }
+    if (duplicateReview) DuplicateReviewSheet { duplicateReview = false }
     if (settings) SettingsSheet({ settings = false }, { bk.launch("TrackIt-backup.json") }, { rs.launch(arrayOf("*/*")) }, { csv.launch("TrackIt-payments.csv") },
-        { settings = false; filters = true }, { settings = false; go(4) }, { confirmUndo = true })
+        { settings = false; filters = true }, { settings = false; go(4) }, { confirmUndo = true },
+        { settings = false; duplicateReview = true })
     pendingRestore?.let { txt ->
         ConfirmDialog("Replace all data?", (Store.summarize(txt) ?: "") + " " + tr("Your current data is saved first, so you can undo this from Settings."), "Restore",
             {
@@ -846,7 +849,15 @@ fun AllPaymentsSheet(onClose: () -> Unit, onPick: (Txn) -> Unit) {
             IconButton({ if (off > 0) off-- }, enabled = off > 0) { Icon(Icons.Filled.ChevronRight, "Next month") }
         }
         Field(q, { q = it }, "Merchant or note")
-        Chips((listOf("All") + Store.cats.map { it.name } + listOf("Uncategorized", "Income")).map { it to it }, cat) { cat = it }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            (listOf("All") + Store.cats.map { it.name }.filterNot { it == "Uncategorized" || it == "Income" } + listOf("Uncategorized", "Income"))
+                .distinct().forEach { name ->
+                    FilterChip(selected = cat == name, onClick = { cat = name }, label = { Text(tr(name), maxLines = 1) })
+                }
+        }
         Text("${rm(list.filter { !it.income }.sumOf { it.amount })} spent · ${rm(list.filter { it.income }.sumOf { it.amount })} in · ${list.size} payments",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (list.isEmpty()) Text(tr("No payments match."), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1964,13 +1975,80 @@ fun SettingRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: Str
 }
 
 @Composable
-fun SettingsSheet(onClose: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onCsv: () -> Unit, onFilters: () -> Unit, onHistory: () -> Unit, onUndoRestore: () -> Unit) {
+fun DuplicateReviewSheet(onClose: () -> Unit) {
+    var pendingDelete by remember { mutableStateOf<Txn?>(null) }
+    val pairs = Store.potentialDuplicatePairs()
+    Sheet("Review possible duplicates", onClose, true) {
+        Text(
+            tr("These payments have matching amounts, nearby times and similar merchant names across bank and Google Wallet notifications. Review each pair before removing anything."),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (pairs.isEmpty()) {
+            EmptyState(Icons.Filled.Verified, "No possible duplicates", "New matching payments will be checked automatically.")
+        } else {
+            Text("${pairs.size} ${tr("possible duplicate pairs")}", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary)
+            pairs.forEachIndexed { index, pair ->
+                val first = pair.first
+                val second = pair.second
+                Card(
+                    Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("${tr("Possible match")} ${index + 1}", style = MaterialTheme.typography.titleSmall)
+                        listOf(first, second).forEach { txn ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(txn.merchant, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${rm(txn.amount)} · ${SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date(txn.time))} · ${txn.category}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            tr("If these are the same purchase, choose which record to keep. The other record and its linked records will be deleted."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { pendingDelete = second },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(tr("Keep first")) }
+                            OutlinedButton(
+                                onClick = { pendingDelete = first },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(tr("Keep second")) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pendingDelete?.let { remove ->
+        ConfirmDialog(
+            "Remove duplicate record?",
+            "The selected record will be permanently deleted, including its linked payment records. Make sure the other entry is the same purchase.",
+            "Delete",
+            { Store.delTxn(remove); pendingDelete = null },
+            { pendingDelete = null }
+        )
+    }
+}
+
+@Composable
+fun SettingsSheet(onClose: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onCsv: () -> Unit, onFilters: () -> Unit, onHistory: () -> Unit, onUndoRestore: () -> Unit, onDuplicates: () -> Unit) {
     Sheet("Settings", onClose, true) {
         Group("Data") {
             SettingRow(Icons.Filled.Upload, "Backup data", "Save a copy of everything", onClick = onBackup)
             SettingRow(Icons.Filled.Download, "Restore data", "Replace all data with a backup file", onClick = onRestore)
             if (Store.hasAutoBackup()) SettingRow(Icons.Filled.Restore, "Undo last restore", onClick = onUndoRestore)
             SettingRow(Icons.Filled.TableChart, "Export payments (CSV)", onClick = onCsv)
+            SettingRow(Icons.Filled.ContentCopy, "Review possible duplicates", "Check matching bank and Google Wallet payments", onClick = onDuplicates)
         }
         Group("Notifications") {
             SettingRow(Icons.Filled.FilterList, "Notification filters", "Choose what gets recorded", onClick = onFilters)

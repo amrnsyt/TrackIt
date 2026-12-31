@@ -61,8 +61,8 @@ fun TrackItTheme(mode: String = "SYSTEM", content: @Composable () -> Unit) {
             titleMedium = t.titleMedium.copy(fontWeight = FontWeight.SemiBold)
         ),
         shapes = Shapes(
-            extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(20.dp),
-            large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(36.dp)
+            extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp),
+            large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(28.dp)
         ),
         content = content
     )
@@ -96,7 +96,7 @@ fun BudgetBar(spent: Double, budget: Double, modifier: Modifier = Modifier, colo
         else -> MaterialTheme.colorScheme.tertiary
     }
     LinearProgressIndicator(
-        progress = { f }, modifier = modifier.fillMaxWidth().height(10.dp), color = col,
+        progress = { f }, modifier = modifier.fillMaxWidth().height(8.dp), color = col,
         trackColor = track ?: MaterialTheme.colorScheme.surfaceContainerHighest, strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {}
     )
 }
@@ -110,9 +110,9 @@ fun SectionLabel(text: String) =
 
 @Composable
 fun EmptyState(icon: ImageVector, title: String, sub: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(96.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+    Column(Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(76.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
         }
         Spacer(Modifier.height(20.dp))
         Text(tr(title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -128,8 +128,8 @@ fun Sheet(title: String, onClose: () -> Unit, full: Boolean = false, content: @C
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
-            (if (full) Modifier.height((LocalConfiguration.current.screenHeightDp * 0.8f).dp) else Modifier).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).navigationBarsPadding().imePadding(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            (if (full) Modifier.height((LocalConfiguration.current.screenHeightDp * 0.8f).dp) else Modifier).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp).navigationBarsPadding().imePadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(tr(title), style = MaterialTheme.typography.headlineSmall)
             content()
@@ -147,7 +147,7 @@ fun Chips(options: List<Pair<String, String>>, selected: String, onSel: (String)
 
 @Composable
 fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) =
-    Button(onClick, Modifier.fillMaxWidth().height(54.dp), enabled = enabled) { Text(tr(text), fontWeight = FontWeight.SemiBold) }
+    Button(onClick, Modifier.fillMaxWidth().height(50.dp), enabled = enabled) { Text(tr(text), fontWeight = FontWeight.SemiBold) }
 
 @Composable
 fun PillBar(label: String, frac: Float, color: Color, text: String) {

@@ -915,6 +915,9 @@ object Store {
     // Keep invalid or unidentified transactions out of persistent storage.
     private fun isValidTxn(t: Txn): Boolean = TransactionRules.isValid(t)
 
+    fun potentialDuplicatePairs(): List<Pair<Txn, Txn>> =
+        TransactionRules.potentialWalletMirrors(txns.toList(), WALLET)
+
     fun addTxn(t: Txn): Txn? {
         if (!isValidTxn(t)) return null
         rollover()
@@ -941,11 +944,7 @@ object Store {
 
             // Google Wallet may report the same card payment as the bank app.
             // Only bridge those sources when the merchant also matches.
-            val walletDuplicate =
-                ((t.id.startsWith(WALLET) && !o.id.startsWith(WALLET)) ||
-                        (!t.id.startsWith(WALLET) && o.id.startsWith(WALLET))) &&
-                    sameMerchant &&
-                    closeInTime < 10 * 60 * 1000
+            val walletDuplicate = TransactionRules.isWalletMirror(o, t, WALLET)
 
             sameAmount && sameType && (sameSourceDuplicate || walletDuplicate)
         }
